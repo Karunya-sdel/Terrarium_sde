@@ -1,0 +1,561 @@
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Outfit:wght@400;500;600;700;800&display=swap');
+:root{--aqua:#55e0d0;--aqua2:#17b8b0;--ink:#eafffb;--muted:#b6d1d2;--glass:rgba(3,31,39,.78);--line:rgba(175,239,233,.22);--shadow:0 18px 45px rgba(0,12,18,.32)}
+*{box-sizing:border-box}html,body{margin:0;min-height:100%;width:100%;font-family:'DM Sans',Arial,sans-serif;color:var(--ink)}body{min-height:100vh;background:#062a32;overflow-x:hidden}.aquascape-background{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;z-index:0;pointer-events:none;background:radial-gradient(ellipse at 70% 30%,#1b7069 0,#0a3941 45%,#041e29 100%)}.background-overlay{position:fixed;inset:0;z-index:0;pointer-events:none;background:linear-gradient(110deg,rgba(1,20,27,.82),rgba(2,35,39,.48) 55%,rgba(1,20,27,.68)),linear-gradient(0deg,rgba(0,15,20,.55),transparent 55%)}
+.app-shell{position:relative;z-index:1;min-height:100vh;display:flex;flex-direction:column}.topbar{height:70px;flex:0 0 70px;padding:0 5vw;display:flex;align-items:center;justify-content:space-between;background:rgba(1,20,27,.66);border-bottom:1px solid var(--line);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}.brand{display:flex;align-items:center;gap:12px;text-decoration:none;color:var(--ink);font:800 20px Outfit,sans-serif;letter-spacing:3px}.brand-icon{color:var(--aqua);font-size:27px}.topbar-right{display:flex;align-items:center;gap:13px;color:#d2e9e7;font-size:10px;letter-spacing:1.7px}.topbar-right time{font:600 14px Outfit;letter-spacing:1px;margin-left:14px}.live-indicator{width:8px;height:8px;border-radius:50%;background:#54efad;box-shadow:0 0 13px #54efad}
+.main-content{width:100%;max-width:1500px;min-height:0;flex:1;margin:0 auto;position:relative}.page{display:none;min-height:calc(100vh - 140px);padding:34px 5vw 32px;animation:pageIn .32s ease both}.page.active{display:block}@keyframes pageIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}.glass-card,.info-card{background:var(--glass);border:1px solid var(--line);border-radius:18px;box-shadow:var(--shadow);backdrop-filter:blur(15px);-webkit-backdrop-filter:blur(15px)}.eyebrow{margin:0 0 8px;color:var(--aqua);font-size:10px;font-weight:700;letter-spacing:2.6px}.page-heading{display:flex;justify-content:space-between;align-items:flex-end;margin:0 0 25px}.page-heading h2{font:700 clamp(30px,4vw,43px)/1.05 Outfit;margin:0;color:#f1fffc}.page-heading h2 span{color:var(--aqua)}.subheading{margin:9px 0 0;color:#c0d9d8;font-size:13px}.page-number{color:#c2d9d8;font:600 12px Outfit;letter-spacing:2px;padding-bottom:5px}
+/* Home */.home-page{min-height:calc(100vh - 140px);display:none;align-items:center;position:relative;padding-left:9vw}.home-page.active{display:flex}.home-copy{width:min(660px,90%);padding:46px 48px 30px}.home-copy h1{font:800 clamp(58px,9vw,104px)/.95 Outfit;letter-spacing:4px;margin:15px 0;color:#f4fffd}.home-copy h1 span{color:var(--aqua)}.hero-description{font-size:17px;color:#d1e8e6;margin:0 0 30px}.button{border:0;border-radius:8px;padding:13px 22px;min-height:46px;font:700 11px Outfit;letter-spacing:1.5px;cursor:pointer;transition:transform .18s,filter .18s}.button:hover{transform:translateY(-2px);filter:brightness(1.08)}.button-primary{background:linear-gradient(110deg,#7af0d9,#20bdb3);color:#032c32;box-shadow:0 8px 22px rgba(24,204,184,.2)}.button-primary span{font-size:18px;margin-left:20px}.button-secondary{background:rgba(43,191,178,.18);border:1px solid rgba(85,224,208,.55);color:#cffff8}.home-meta{display:flex;justify-content:space-between;margin-top:42px;padding-top:17px;border-top:1px solid var(--line);font-size:9px;letter-spacing:2px;color:#bad6d4}.home-meta i{font-style:normal;color:var(--aqua);padding:0 5px}.home-note{position:absolute;right:5vw;bottom:38px;display:flex;align-items:center;gap:12px;color:#d3e9e5;font-size:9px;letter-spacing:2px}.note-line{width:42px;height:1px;background:var(--aqua)}
+/* Tank page */.tank-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:17px}.tank-card{padding:20px 22px 17px;min-height:190px;border-top:3px solid var(--aqua)}.accent-gold{border-top-color:#f2c66c}.accent-green{border-top-color:#6be0a3}.accent-red{border-top-color:#f18a87}.card-top{display:flex;justify-content:space-between;align-items:center}.tank-symbol{font-size:24px;color:var(--aqua)}.mini-tag{font-size:8px;letter-spacing:1.6px;color:#c1d9d7}.tank-card h3{font:600 14px Outfit;letter-spacing:1.5px;margin:12px 0 5px}.reading{display:flex;align-items:baseline;gap:7px}.reading strong{font:700 39px Outfit}.reading span{font-size:13px;color:var(--muted)}.meter{height:5px;background:#ffffff20;border-radius:10px;margin:10px 0 8px;overflow:hidden}.meter span{display:block;height:100%;background:var(--aqua);border-radius:10px}.card-foot{margin:0;color:#a9c9c7;font-size:10px}.pump-strip{margin:16px 0;padding:13px 20px;display:flex;align-items:center;justify-content:space-between}.pump-strip .eyebrow{font-size:8px;margin-bottom:3px}.pump-strip strong{font:600 14px Outfit;letter-spacing:1px}.status-pill{display:inline-block;border-radius:30px;padding:8px 14px;font:700 10px Outfit;letter-spacing:1px}.status-off{color:#ffaaa5;background:rgba(239,100,92,.14);border:1px solid rgba(239,100,92,.35)}.status-on{color:#8fffc2;background:rgba(74,224,148,.14);border:1px solid rgba(74,224,148,.35)}.settings-card{padding:18px 22px;text-align:center}.section-title{display:flex;justify-content:space-between;align-items:center;text-align:left;margin-bottom:15px}.section-title h3{font:600 18px Outfit;margin:0}.settings-icon{font-size:22px;color:var(--aqua)}.setting-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}.setting-item label{display:block;color:#c1dcda;font-size:9px;letter-spacing:1.5px;margin-bottom:8px}.stepper{display:flex;justify-content:center;align-items:center}.stepper button{width:35px;height:36px;border:1px solid rgba(99,210,202,.4);background:rgba(7,85,91,.72);color:#eafffb;font-size:21px;cursor:pointer}.stepper button:first-child{border-radius:7px 0 0 7px}.stepper button:last-child{border-radius:0 7px 7px 0}.stepper output{height:36px;min-width:52px;display:grid;place-items:center;background:rgba(1,24,31,.78);border-top:1px solid rgba(99,210,202,.4);border-bottom:1px solid rgba(99,210,202,.4);font:700 16px Outfit}.settings-card>.button{margin-top:17px;min-width:170px}
+/* Time page */.clock-panel{text-align:center;padding:20px;margin-bottom:17px}.clock-panel #largeClock{font:700 clamp(43px,7vw,68px) Outfit;letter-spacing:5px;color:#9cf7e7}.clock-caption{font-size:8px;letter-spacing:2px;color:#b3cfcc}.time-grid{display:grid;grid-template-columns:1fr 1fr;gap:17px}.time-card{padding:22px}.time-card-heading{display:flex;align-items:center;gap:13px;margin-bottom:20px}.time-icon{width:38px;height:38px;border-radius:11px;display:grid;place-items:center;background:rgba(73,213,185,.17);color:var(--aqua);font-size:15px}.stop-icon{color:#ffaaa5;background:rgba(239,100,92,.14)}.time-card h3{font:700 19px Outfit;margin:0}.time-inputs{display:flex;justify-content:center;align-items:end;gap:13px}.time-inputs>b{font-size:25px;padding-bottom:5px;color:var(--aqua)}.time-inputs .stepper button{width:39px;height:40px}.time-inputs .stepper output{height:40px;min-width:58px}.center-action{text-align:center;margin-top:20px}.center-action .button{min-width:180px}.current-status{margin-top:15px;display:flex;justify-content:center;align-items:center;gap:14px;font-size:9px;letter-spacing:1.6px;color:#bdd6d4}
+/* Mist/rain page */.cycle-grid{display:grid;grid-template-columns:1fr 1fr;gap:20px}.cycle-card{padding:23px}.mist-card{border-top:3px solid #69e0d0}.rain-card{border-top:3px solid #e6c16f}.cycle-heading{display:flex;align-items:center;gap:14px;margin-bottom:24px}.cycle-icon{width:48px;height:48px;display:grid;place-items:center;border-radius:14px;background:rgba(71,211,194,.16);font-size:27px;color:var(--aqua)}.rain-card .cycle-icon{background:rgba(230,193,111,.15);color:#f0d18c}.cycle-heading h3{font:700 17px Outfit;margin:0;letter-spacing:.7px}.duration-block{padding:13px 0;border-top:1px solid var(--line)}.duration-block>label{display:block;margin-bottom:10px;color:#c5ddda;font-size:9px;letter-spacing:1.5px}.duration-row{display:flex;align-items:center;justify-content:center;gap:7px}.duration-row .stepper button{width:29px;height:33px;font-size:18px}.duration-row .stepper output{height:33px;min-width:42px;font-size:14px}.duration-row>span{font-size:8px;color:#b6d1cf;letter-spacing:1px;margin-right:5px}.cycle-card>.button{width:100%;margin-top:14px}
+/* Temperature page */.temperature-layout{display:grid;grid-template-columns:.9fr 1.1fr;gap:20px;align-items:stretch}.temperature-card{padding:30px;text-align:center;display:flex;flex-direction:column;justify-content:center;min-height:300px}.temperature-reading{font:700 clamp(75px,10vw,112px)/1 Outfit;color:#f5fffd;margin:18px 0}.temperature-reading span{font-size:35px;color:var(--aqua);vertical-align:top}.sensor-message{font-size:12px;color:#bdd7d4;margin:0 0 22px}.sensor-line{display:flex;align-items:center;justify-content:center;gap:8px;font-size:8px;letter-spacing:1.2px;color:#b1ceca}.sensor-line span{width:7px;height:7px;border-radius:50%;background:#e6bd6b}.temp-settings{padding:24px}.temp-setting-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:17px 0;border-top:1px solid var(--line)}.temp-setting-row strong{display:block;font:600 11px Outfit;letter-spacing:.8px}.temp-setting-row small{display:block;color:#adcac7;font-size:10px;margin-top:5px}.full-button{width:100%;margin-top:16px}
+/* Navigation and toast */.bottom-nav{height:70px;flex:0 0 70px;display:flex;justify-content:center;align-items:stretch;gap:clamp(12px,4vw,55px);background:rgba(1,19,25,.82);border-top:1px solid var(--line);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}.nav-button{min-width:82px;padding:7px 9px 5px;border:0;border-top:2px solid transparent;background:transparent;color:#a9c5c3;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px}.nav-button span{font-size:21px;line-height:1}.nav-button small{font:600 8px Outfit;letter-spacing:1px}.nav-button.active{color:var(--aqua);border-top-color:var(--aqua);background:linear-gradient(180deg,rgba(60,206,189,.12),transparent)}#toast{position:fixed;left:50%;bottom:88px;transform:translate(-50%,12px);opacity:0;pointer-events:none;padding:12px 20px;border-radius:9px;background:#d9fff5;color:#063a3b;font-weight:700;font-size:12px;box-shadow:var(--shadow);transition:.22s;z-index:10}#toast.show{opacity:1;transform:translate(-50%,0)}
+@media(max-width:850px){.page{padding:25px 22px}.home-page{padding-left:5vw}.tank-grid{gap:10px}.tank-card{padding:16px}.tank-card h3{font-size:12px}.cycle-grid{gap:12px}.cycle-card{padding:17px}.duration-row{gap:4px}.duration-row .stepper output{min-width:34px}.duration-row .stepper button{width:25px}.temperature-layout{grid-template-columns:1fr 1.2fr}.topbar{padding:0 22px}}
+@media(max-width:620px){.topbar{height:60px;flex-basis:60px;padding:0 15px}.brand{font-size:16px;letter-spacing:2px}.topbar-right{gap:7px;font-size:8px;letter-spacing:.7px}.topbar-right time{font-size:11px;margin-left:3px}.page{min-height:calc(100vh - 125px);padding:22px 15px}.home-page{min-height:calc(100vh - 125px);padding:18px;align-items:center}.home-copy{width:100%;padding:30px 24px 22px}.home-copy h1{font-size:58px}.hero-description{font-size:14px}.home-note{display:none}.page-heading h2{font-size:30px}.tank-grid{grid-template-columns:1fr}.tank-card{min-height:0;padding:14px 17px}.tank-card .reading strong{font-size:30px}.tank-card h3{display:inline-block;margin:8px 10px 0 0}.tank-card .reading{display:inline-flex;float:right}.tank-card .meter,.tank-card .card-foot{display:none}.pump-strip{margin:12px 0;padding:11px 14px}.settings-card{padding:16px 12px}.setting-grid{gap:7px}.setting-item label{font-size:8px}.stepper button{width:29px}.stepper output{min-width:37px}.time-grid,.cycle-grid,.temperature-layout{grid-template-columns:1fr}.time-card{padding:17px}.time-inputs{gap:8px}.cycle-card{padding:17px}.temperature-card{min-height:210px;padding:20px}.temperature-reading{font-size:76px}.temp-settings{padding:18px}.bottom-nav{height:65px;flex-basis:65px;gap:0}.nav-button{min-width:0;flex:1;padding:6px 2px}.nav-button small{font-size:7px;letter-spacing:.4px}.nav-button span{font-size:19px}.page-number{font-size:10px}.subheading{font-size:11px}}
+@media(min-width:1000px) and (min-height:850px){.page{padding-top:44px}.tank-card{min-height:205px}.settings-card{padding:23px 28px}.cycle-card{padding:30px}.temperature-card{min-height:360px}}
+
+/* Bright aquascape treatment */
+:root{--ink:#07343a;--muted:#42676a;--glass:rgba(239,255,251,.82);--line:rgba(255,255,255,.72);--shadow:0 16px 38px rgba(0,45,48,.18)}
+.aquascape-background{filter:brightness(1.32) saturate(1.28) contrast(1.04)}
+.background-overlay{background:linear-gradient(110deg,rgba(215,255,247,.22),rgba(220,255,250,.08) 55%,rgba(220,255,250,.16)),linear-gradient(0deg,rgba(224,255,248,.16),transparent 60%)}
+.topbar,.bottom-nav{background:rgba(231,255,249,.84);border-color:rgba(255,255,255,.9)}
+.brand,.topbar-right,.topbar-right time{color:#073b40}
+.live-indicator{background:#00a96b;box-shadow:0 0 12px #00c982}
+.glass-card,.info-card{background:rgba(241,255,252,.82);border-color:rgba(255,255,255,.82);box-shadow:0 15px 38px rgba(0,45,48,.19);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
+.page-heading h2,.home-copy h1,.tank-card h3,.section-title h3,.time-card h3,.cycle-heading h3,.temp-setting-row strong{color:#07383e}
+.eyebrow,.page-heading h2 span,.home-copy h1 span,.tank-symbol,.settings-icon,.time-inputs>b{color:#008d85}
+.subheading,.hero-description,.home-meta,.home-note,.page-number,.card-foot,.mini-tag,.setting-item label,.clock-caption,.current-status,.duration-block>label,.duration-row>span,.temp-setting-row small,.sensor-message,.sensor-line{color:#365f62}
+.home-meta{border-color:rgba(0,92,89,.2)}
+.button-secondary{background:rgba(0,155,143,.12);border:1px solid rgba(0,125,117,.45);color:#075c5a}
+.stepper button{background:rgba(0,147,139,.13);color:#064b4d;border-color:rgba(0,125,117,.35)}
+.stepper output{background:rgba(255,255,255,.86);color:#07383e;border-color:rgba(0,125,117,.25)}
+.meter{background:rgba(0,70,70,.12)}
+.status-off{color:#a83232;background:rgba(239,100,92,.12);border-color:rgba(180,55,55,.28)}
+.status-on{color:#087b45;background:rgba(74,224,148,.16);border-color:rgba(20,150,85,.28)}
+.nav-button{color:#41696b}.nav-button.active{color:#007f78;border-top-color:#00a99b;background:linear-gradient(180deg,rgba(0,169,155,.13),transparent)}
+#toast{background:#e3fff6;color:#064747}
+/* Horizontal page swiping works with touch and mouse/trackpad drag. */
+.main-content{touch-action:pan-y;user-select:none;-webkit-user-select:none}
+.page{transition:opacity .22s ease,transform .22s ease}
+/* ===== Brighter & Sharper Text ===== */
+
+.page-heading h2,
+.home-copy h1,
+.tank-card h3,
+.section-title h3,
+.time-card h3,
+.cycle-heading h3,
+.temp-setting-row strong {
+    color: #00343A;
+    font-weight: 700;
+    text-shadow: 0 0 1px rgba(0, 40, 45, 0.15);
+}
+
+.subheading,
+.hero-description,
+.home-meta,
+.home-note,
+.page-number,
+.card-foot,
+.mini-tag,
+.setting-item label,
+.clock-caption,
+.current-status,
+.duration-block > label,
+.duration-row > span {
+    color: #164F55;
+    font-weight: 500;
+}
+
+.tank-card .tank-value,
+.tank-card .meter-label,
+.temperature-reading,
+#largeClock,
+.stepper output {
+    color: #00343A;
+    font-weight: 700;
+}
+
+.brand,
+.topbar-right,
+.topbar-right time {
+    color: #00343A;
+    font-weight: 700;
+}
+
+.nav-button {
+    color: #164F55;
+    font-weight: 600;
+}
+
+.nav-button.active {
+    color: #00766E;
+    font-weight: 700;
+}
+
+.button-secondary {
+    color: #004C4A;
+    font-weight: 700;
+}
+
+.stepper button {
+    color: #004447;
+    font-weight: 700;
+}
+
+#toast {
+    color: #003C3C;
+    font-weight: 700;
+}
+.relay-status-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-top: 16px;
+    padding: 12px 14px;
+    border-radius: 10px;
+    background: rgba(0, 120, 115, 0.08);
+    color: #164F55;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 1px;
+}
+
+/* ===== FONT AND BUTTON CUSTOMIZATION ===== */
+
+/* Modern font */
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+
+body,
+button,
+input,
+select {
+    font-family: 'Inter', sans-serif;
+}
+
+/* Headings */
+h1, h2, h3, .card-title {
+    font-family: 'Inter', sans-serif;
+    font-weight: 700;
+}
+
+/* All buttons */
+button,
+.button {
+    font-family: 'Inter', sans-serif;
+    font-size: 17px;
+    font-weight: 700;
+    min-height: 52px;
+    padding: 12px 24px;
+    border-radius: 14px;
+    cursor: pointer;
+    transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+/* Button hover */
+button:hover,
+.button:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 6px 15px rgba(0, 50, 55, 0.18);
+}
+
+/* Stepper buttons */
+.stepper button {
+    min-width: 44px;
+    min-height: 44px;
+    font-size: 22px;
+    font-weight: 700;
+}
+
+/* Mobile adjustments */
+@media (max-width: 600px) {
+    button,
+    .button {
+        font-size: 15px;
+        min-height: 48px;
+        padding: 10px 18px;
+    }
+
+    .stepper button {
+        min-width: 40px;
+        min-height: 40px;
+    }
+}
+/* Time display in black */
+#clock,
+#currentTime,
+.clock,
+.time-display {
+    color: #000000 !important;
+}
+/* Keep buttons proportional to their display cards */
+button,
+.button {
+    min-height: 44px;
+    height: auto;
+    padding: 10px 16px;
+    font-size: 16px;
+    border-radius: 12px;
+    box-sizing: border-box;
+}
+
+/* Keep stepper buttons consistent */
+.stepper button {
+    min-height: 42px;
+    min-width: 42px;
+    padding: 6px;
+}
+
+/* Keep cards consistent */
+.glass-card {
+    box-sizing: border-box;
+}
+
+/* Prevent buttons from overflowing their cards */
+.glass-card button,
+.glass-card .button {
+    max-width: 100%;
+}
+/* Force all clock text to black */
+#clock,
+#currentTime,
+#localTime,
+#timeDisplay,
+.clock,
+.clock-display,
+.time-display,
+.time-value,
+.header-time,
+.time-section,
+.time-section * {
+    color: #000000 !important;
+    -webkit-text-fill-color: #000000 !important;
+}
+
+/* ===== UNIFORM STEPPER SIZE ON ALL PAGES ===== */
+
+/* Number display and buttons */
+.stepper button,
+.stepper output,
+.stepper input {
+    height: 46px !important;
+    min-height: 46px !important;
+    box-sizing: border-box !important;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+/* Plus and minus buttons */
+.stepper button {
+    width: 46px;
+    min-width: 46px;
+    padding: 0 !important;
+    font-size: 20px;
+}
+
+/* Number display box */
+.stepper output,
+.stepper input {
+    min-width: 65px;
+    padding: 0 8px;
+    font-size: 18px;
+    font-weight: 700;
+    text-align: center;
+}
+
+/* Mobile screen */
+@media (max-width: 600px) {
+    .stepper button,
+    .stepper output,
+    .stepper input {
+        height: 42px !important;
+        min-height: 42px !important;
+    }
+
+    .stepper button {
+        width: 42px;
+        min-width: 42px;
+    }
+}
+/* Larger Pump status text */
+.pump-strip,
+.pump-strip strong,
+.pump-strip span {
+    font-size: 22px !important;
+    font-weight: 800 !important;
+    color: #000000 !important;
+}
+
+/* Pump label */
+.pump-strip .eyebrow {
+    font-size: 18px !important;
+    font-weight: 700 !important;
+}
+
+/* ===== TIME TEXT IN BLACK ===== */
+
+/* Current local time */
+#clock,
+#currentTime,
+#localTime,
+#timeDisplay,
+.clock,
+.clock-display,
+.time-display,
+.header-time {
+    color: #000000 !important;
+    -webkit-text-fill-color: #000000 !important;
+    font-weight: 800 !important;
+}
+
+/* Time of the day - ON TIME and OFF TIME values */
+.stepper output,
+.stepper input {
+    color: #000000 !important;
+    -webkit-text-fill-color: #000000 !important;
+    font-weight: 800 !important;
+}
+
+/* Time labels */
+.time-card,
+.time-card label,
+.time-card span {
+    color: #000000 !important;
+}
+
+/* Make both clock displays black */
+#headerClock,
+#largeClock {
+    color: #000000 !important;
+    -webkit-text-fill-color: #000000 !important;
+    font-weight: 800 !important;
+}
+
+/* Make Current Local Time heading black */
+.clock-panel .eyebrow,
+.clock-panel .clock-caption {
+    color: #000000 !important;
+    -webkit-text-fill-color: #000000 !important;
+}
+
+/* Larger Schedule Status */
+.current-status {
+    font-size: 20px !important;
+    font-weight: 800 !important;
+    color: #000000 !important;
+}
+
+.current-status .status-pill {
+    font-size: 22px !important;
+    font-weight: 800 !important;
+    padding: 10px 20px !important;
+    min-height: 42px;
+    border-radius: 12px;
+}
+
+/* Mobile display */
+@media (max-width: 600px) {
+    .current-status {
+        font-size: 18px !important;
+    }
+
+    .current-status .status-pill {
+        font-size: 20px !important;
+    }
+}
+
+/* ===== MIST AND RAIN DURATION VISIBILITY ===== */
+
+/* ON DURATION and OFF DURATION headings */
+.cycle-card .duration-block > label {
+    display: block;
+    font-size: 19px !important;
+    font-weight: 800 !important;
+    color: #000000 !important;
+    margin-bottom: 12px;
+}
+
+/* MIN and SEC labels */
+.cycle-card .duration-row > span {
+    font-size: 17px !important;
+    font-weight: 800 !important;
+    color: #000000 !important;
+}
+
+/* Duration values */
+.cycle-card .stepper output {
+    color: #000000 !important;
+    font-size: 19px !important;
+    font-weight: 800 !important;
+}
+
+/* Mobile visibility */
+@media (max-width: 600px) {
+    .cycle-card .duration-block > label {
+        font-size: 17px !important;
+    }
+
+    .cycle-card .duration-row > span {
+        font-size: 15px !important;
+    }
+
+    .cycle-card .stepper output {
+        font-size: 17px !important;
+    }
+}
+
+/* ===== MIST AND RAIN STATUS VISIBILITY ===== */
+
+.relay-status-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 16px;
+    margin-top: 16px;
+}
+
+/* MIST STATUS and RAIN STATUS labels */
+.relay-status-row > span:first-child {
+    font-size: 19px !important;
+    font-weight: 800 !important;
+    color: #000000 !important;
+}
+
+/* ON / OFF indicators */
+.relay-status-row .status-pill {
+    font-size: 20px !important;
+    font-weight: 800 !important;
+    padding: 10px 18px !important;
+    min-height: 42px;
+    color: #000000 !important;
+    -webkit-text-fill-color: #000000 !important;
+    border-radius: 12px;
+}
+
+/* Mobile */
+@media (max-width: 600px) {
+    .relay-status-row > span:first-child {
+        font-size: 16px !important;
+    }
+
+    .relay-status-row .status-pill {
+        font-size: 17px !important;
+        padding: 8px 12px !important;
+    }
+}
+
+/* ===== TEMPERATURE SETTINGS VISIBILITY ===== */
+
+/* High and Low Temperature labels */
+.temp-setting-row strong {
+    display: block;
+    font-size: 20px !important;
+    font-weight: 800 !important;
+    color: #000000 !important;
+    -webkit-text-fill-color: #000000 !important;
+}
+
+/* Maximum and Minimum limit descriptions */
+.temp-setting-row small {
+    display: block;
+    font-size: 16px !important;
+    font-weight: 600 !important;
+    color: #000000 !important;
+    -webkit-text-fill-color: #000000 !important;
+    margin-top: 5px;
+}
+
+/* Temperature number values */
+.temp-setting-row .stepper output {
+    color: #000000 !important;
+    font-size: 20px !important;
+    font-weight: 800 !important;
+}
+
+@media (max-width: 600px) {
+    .temp-setting-row strong {
+        font-size: 17px !important;
+    }
+
+    .temp-setting-row small {
+        font-size: 14px !important;
+    }
+}
+/* Reduce Maximum and Minimum limit text */
+.temp-setting-row small {
+    font-size: 12px !important;
+    font-weight: 500 !important;
+    color: #42676a !important;
+    margin-top: 3px;
+}
+
+@media (max-width: 600px) {
+    .temp-setting-row small {
+        font-size: 11px !important;
+    }
+}
+/* Tank headings */
+.tank-card h3,
+.tank-card h4,
+.tank-card .tank-title {
+    color: #000 !important;
+    -webkit-text-fill-color: #000 !important;
+    font-size: 22px !important;
+    font-weight: 800 !important;
+}
+
+/* Tank readings in cm */
+.tank-card .tank-level,
+.tank-card .level-value,
+.tank-card .tank-value {
+    color: #000 !important;
+    -webkit-text-fill-color: #000 !important;
+    font-size: 28px !important;
+    font-weight: 800 !important;
+}
+
+/* High level, Low level and Desired RO labels */
+.tank-card label,
+.tank-card .setting-label,
+.tank-card .level-label {
+    color: #000 !important;
+    -webkit-text-fill-color: #000 !important;
+    font-size: 18px !important;
+    font-weight: 800 !important;
+}
+
+/* High level, Low level and Desired RO values */
+.tank-card input,
+.tank-card output,
+.tank-card .setting-value {
+    color: #000 !important;
+    -webkit-text-fill-color: #000 !important;
+    font-size: 22px !important;
+    font-weight: 800 !important;
+}
+
+@media (max-width: 600px) {
+    .tank-card h3,
+    .tank-card h4,
+    .tank-card .tank-title {
+        font-size: 19px !important;
+    }
+
+    .tank-card .tank-level,
+    .tank-card .level-value,
+    .tank-card .tank-value {
+        font-size: 24px !important;
+    }
+
+    .tank-card label,
+    .tank-card .setting-label,
+    .tank-card .level-label {
+        font-size: 16px !important;
+    }
+
+    .tank-card input,
+    .tank-card output,
+    .tank-card .setting-value {
+        font-size: 19px !important;
+    }
+}

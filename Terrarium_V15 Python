@@ -1,0 +1,1252 @@
+import threading
+import tkinter as tk
+from tkinter import ttk, messagebox
+import serial
+import serial.tools.list_ports  # <-- Added for auto-detection
+import time
+import struct
+import os  # <-- Added for os.path.exists
+import subprocess
+from openpyxl import Workbook, load_workbook
+from datetime import datetime
+
+
+# ================= ADD THIS BLOCK HERE =================
+class HorizontalSpinbox(tk.Frame):
+    def __init__(
+        self, parent,
+        from_=0, to=100, step=1,
+        width=4,
+        repeat_delay=400,
+        repeat_interval=100,
+        wrap=False,
+        **kwargs
+    ):
+        super().__init__(parent, **kwargs)
+
+        self.from_ = from_
+        self.to = to
+        self.step = step
+        self.var = tk.IntVar(value=from_)
+        self.wrap = wrap
+        self.repeat_delay = repeat_delay
+        self.repeat_interval = repeat_interval
+        self._repeat_job = None
+
+        self.btn_up = tk.Button(self, text="▲", font=("Arial", 18, "bold"), width=1)
+        self.btn_up.pack(side="left")
+
+        self.entry = tk.Entry(
+            self, textvariable=self.var,
+            width=width, justify="center",
+            font=("Arial", 22, "bold"),
+            state="readonly"
+        )
+        self.entry.pack(side="left")
+
+        self.btn_down = tk.Button(self, text="▼", font=("Arial", 18, "bold"), width=1)
+        self.btn_down.pack(side="left")
+
+        self._bind_touch(self.btn_up, self.increment)
+        self._bind_touch(self.btn_down, self.decrement)
+
+    def _bind_touch(self, widget, action):
+        widget.bind("<ButtonPress-1>", lambda e: self._start_repeat(action))
+        widget.bind("<ButtonRelease-1>", self._stop_repeat)
+        widget.bind("<Leave>", self._stop_repeat)
+
+    def _start_repeat(self, action):
+        action()
+        self._repeat_job = self.after(self.repeat_delay, self._repeat, action)
+
+    def _repeat(self, action):
+        action()
+        self._repeat_job = self.after(self.repeat_interval, self._repeat, action)
+
+    def _stop_repeat(self, event=None):
+        if self._repeat_job:
+            self.after_cancel(self._repeat_job)
+            self._repeat_job = None
+
+    def increment(self):
+        v = self.var.get()
+        if v + self.step > self.to:
+            if self.wrap:
+                self.var.set(self.from_)
+        else:
+            self.var.set(v + self.step)
+
+    def decrement(self):
+        v = self.var.get()
+        if v - self.step < self.from_:
+            if self.wrap:
+                self.var.set(self.to)
+        else:
+            self.var.set(v - self.step)
+
+    def get(self):
+        return self.var.get()
+
+    def set(self, value):
+        if self.from_ <= int(value) <= self.to:
+            self.var.set(int(value))
+# =======================================================
+
+class TankMonitorApp(tk.Tk):
+    ser = None
+
+    def __init__(self):
+        super().__init__()
+        self.title("TERRARIUM - Tkinter Canvas Version")
+        self.geometry("800x1280")
+        # ----- TRUE FULLSCREEN (NO TASKBAR) -----
+        self.overrideredirect(True)
+        self.geometry(f"{self.winfo_screenwidth()}x{self.winfo_screenheight()}+0+0")
+        self.attributes("-topmost", True)
+        self.after(1000, lambda: self.attributes("-topmost", False))
+        self.configure(bg="#007d9b")
+        # Canvas
+        self.canvas = tk.Canvas(self, bg="#007d9b", highlightthickness=0)
+        self.canvas.pack(fill="both", expand=True)
+        # Tank Levels (from ESP32)
+        self.ro_tank_var = tk.StringVar(value="0 cm")
+        self.drain_tank_var = tk.StringVar(value="0 cm")
+        self.chlorine_tank_var = tk.StringVar(value="0 cm")
+        # Pump Status
+        self.pump_status_var = tk.StringVar(value="Pump Status: OFF")
+        # Editable Titles (StringVars)
+        self.main_title_var = tk.StringVar(value="TERRARIUM")
+        self.tank_settings_title_var = tk.StringVar(value="TANK SETTINGS")
+        self.time_title_var = tk.StringVar(value="TIME OF THE DAY")
+        self.mist_title_var = tk.StringVar(value="MIST CONTROLLER")
+        self.rain_title_var = tk.StringVar(value="RAIN CONTROLLER")
+        # Tank individual title vars
+        self.ro_title_var = tk.StringVar(value="RO TANK")
+        self.drain_title_var = tk.StringVar(value="DRAIN TANK")
+        self.chlorine_title_var = tk.StringVar(value="CHLORINE TANK")
+        self.entry_high = None
+        self.entry_low = None
+        self.entry_desired = None
+        # Mist Controller durations (StringVars)
+        self.on_duration_var = tk.StringVar(value="")
+        self.off_duration_var = tk.StringVar(value="")
+        #Rain Controller
+        self.on_durationo_var = tk.StringVar(value="")
+        self.off_durationo_var = tk.StringVar(value="")
+        # Status vars
+        self.time_status_var = tk.StringVar(value="Status: OFF")
+        self.mist_cycle_status_var = tk.StringVar(value="Status: OFF")
+        self.rain_cycle_status_var = tk.StringVar(value="Status: OFF")
+        self.on_time_str = None
+        self.off_time_str = None
+        # Buttons lists
+        self.on_buttons = []
+        self.off_buttons = []
+        # references to time Entry widgets
+        self.on_h = None
+        self.on_m = None
+        self.off_h = None
+        self.off_m = None
+        # Temperature sensor var
+        self.temp_value = tk.StringVar(value="0°C")
+        # Temperature thresholds
+        self.temp_high_var = tk.StringVar(value="00")
+        self.temp_low_var = tk.StringVar(value="00")
+        self.temp_high_display = tk.StringVar(value="High: 00°C")
+        self.temp_low_display = tk.StringVar(value="Low: 00°C")
+        # Track inline editor
+        self._inline_editor = None
+        self._last_mist_status = None
+        self._last_rain_status = None
+
+        # Build UI
+        self.draw_header()
+        self.draw_tank_cards()
+        self.draw_pump_status()
+        self.draw_settings_cards()
+        self.draw_mist_controller()
+        self.draw_rain_controller()
+        self.draw_temperature_sensor_block()
+        self.draw_bottom_right_image()
+        # ---- Temperature Excel Logger ----
+        self.init_temperature_logger()
+        self.start_temperature_logging(interval_minutes=5)
+
+        self.keyboard_open = False
+        self._last_time_status = None
+        self._last_cycle_status = None
+        self.saving_tank = False
+        self.saving_time = False
+        self.saving_mist = False
+        self.saving_rain = False
+        self.saving_temp = False
+
+        # Start loops
+        self.start_serial_thread()
+        self.update_clock()
+        self._last_sent = {
+            "high": 0, "low": 0, "desired": 0,
+            "on_min": 0, "off_min": 0,
+            "on_dur": 0, "off_dur": 0,
+            "temp_high": 0, "temp_low": 0
+        }
+        self.after(500, lambda: self.focus_force())
+
+        # ---------------- ON-SCREEN KEYBOARD SUPPORT (SQUEEKBOARD) -----------------
+
+    def show_keyboard(self):
+        if self.keyboard_open:
+            return
+        env = os.environ.copy()
+        env["DISPLAY"] = ":0"
+        # Launch Onboard in floating mode, on top
+        subprocess.Popen([
+            "onboard",
+            "--layouts=US",
+            "--no-focus",
+            "--no-keyboard-icon",
+            "--floating"
+        ], env=env)
+        self.keyboard_open = True
+
+    def hide_keyboard(self):
+        subprocess.Popen(["pkill", "onboard"])
+        self.keyboard_open = False
+
+    # ---------------- SERIAL LISTENER (NOW AUTO-DETECTS ESP32) -----------------
+    def start_serial_thread(self):
+        thread = threading.Thread(target=self.serial_listener, daemon=True)
+        thread.start()
+
+    def serial_listener(self):
+        baud = 115200
+        buffer = b""
+        while True:
+            if self.ser is None:
+                # Auto-detect ESP32 port (skips Arduino)
+                ports = serial.tools.list_ports.comports()
+                esp_port = None
+                for p in ports:
+                    desc = p.description.upper()
+                    if "ARDUINO" in desc:
+                        continue  # Ignore Arduino
+                    if any(k in desc for k in ["CP210", "CH340", "CH910", "SILICON LABS", "WCH", "USB-SERIAL"]):
+                        esp_port = p.device
+                        break
+                # Fallback: try common ports
+                if not esp_port:
+                    for candidate in ["/dev/ttyUSB1", "/dev/ttyUSB0"]:
+                        if os.path.exists(candidate):
+                            esp_port = candidate
+                            break
+
+                if esp_port:
+                    try:
+                        self.ser = serial.Serial(esp_port, baud, timeout=1)
+                        print(f"Connected to ESP32 on {esp_port}")
+                        buffer = b""
+                    except Exception as e:
+                        print("Serial connect error:", e)
+                        self.ser = None
+                        time.sleep(2)
+                        continue
+                else:
+                    print("No ESP32 found - check connection")
+                    time.sleep(3)
+                    continue
+
+            try:
+                if self.ser.in_waiting > 0:
+                    data = self.ser.read(self.ser.in_waiting)
+                    buffer += data
+                    while True:
+                        if b'<' in buffer and b'>' in buffer:
+                            start = buffer.find(b'<')
+                            end = buffer.find(b'>', start + 1)
+                            marker = b'<'
+                        elif b'{' in buffer and b'}' in buffer:
+                            start = buffer.find(b'{')
+                            end = buffer.find(b'}', start + 1)
+                            marker = b'{'
+                        elif b'[' in buffer and b']' in buffer:
+                            start = buffer.find(b'[')
+                            end = buffer.find(b']', start + 1)
+                            marker = b'['
+                        else:
+                            break
+
+                        if end == -1:
+                            break
+                        frame = buffer[start + 1:end]
+                        buffer = buffer[end + 1:]
+                        if len(frame) > 0:
+                            if marker == b'<':
+                                self.after(0, self.process_frame, frame)
+                            elif marker == b'{':
+                                self.after(0, self.process_settings_frame, frame)
+                            elif marker == b'[':
+                                self.after(0, self.process_titles_frame, frame)
+
+                time.sleep(0.01)
+            except Exception as e:
+                print("Serial read error:", e)
+                if self.ser:
+                    self.ser.close()
+                self.ser = None
+                buffer = b""
+                time.sleep(1)
+
+    def init_temperature_logger(self):
+        self.temp_log_file = "temperature_log.xlsx"
+
+        if os.path.exists(self.temp_log_file):
+            self.temp_wb = load_workbook(self.temp_log_file)
+            self.temp_ws = self.temp_wb.active
+        else:
+            self.temp_wb = Workbook()
+            self.temp_ws = self.temp_wb.active
+            self.temp_ws.title = "Temperature Log"
+            self.temp_ws.append(["Timestamp", "Temperature (°C)"])
+            self.temp_wb.save(self.temp_log_file)
+
+    def log_temperature_to_excel(self):
+        try:
+            timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            temp = self.temp_value.get().replace("°C", "")
+
+            self.temp_ws.append([timestamp, temp])
+            self.temp_wb.save(self.temp_log_file)
+
+            print(f"[TEMP LOG] {temp}°C at {timestamp}")
+        except Exception as e:
+            print("Temperature logging error:", e)
+
+    def start_temperature_logging(self, interval_minutes=5):
+        def logger_loop():
+            while True:
+                self.log_temperature_to_excel()
+                time.sleep(interval_minutes * 60)
+
+        threading.Thread(target=logger_loop, daemon=True).start()
+
+    def process_frame(self, frame):
+        if len(frame) == 4 and frame[0] == ord('T'):
+            try:
+                h, m, s = frame[1], frame[2], frame[3]
+                self.clock_var.set(f"{h:02d}:{m:02d}:{s:02d}")
+                return
+            except:
+                pass
+
+        if len(frame) >= 8:
+            ro = frame[0]
+            drain = frame[1]
+            chl = frame[2]
+            timer_relay = frame[3]
+            cycle_relay = frame[4]
+            pump = frame[5]
+            rain_relay = frame[6]
+            temperature = frame[7]
+
+            # === Tank levels & temperature (always update) ===
+            self.ro_tank_var.set(f"{ro} cm")
+            self.drain_tank_var.set(f"{drain} cm")
+            self.chlorine_tank_var.set(f"{chl} cm")
+            self.temp_value.set(f"{temperature}°C")
+
+            # === PUMP STATUS – update only if changed ===
+            new_pump_status = "ON" if pump == 1 else "OFF"
+            new_pump_color = "lightgreen" if pump == 1 else "red"
+            if (self.pump_onoff_label.cget("text") != new_pump_status or
+                    self.pump_onoff_label.cget("fg") != new_pump_color):
+                self.pump_onoff_label.config(text=new_pump_status, fg=new_pump_color)
+            if self.pump_status_var.get() != f"Pump Status: {new_pump_status}":
+                self.pump_status_var.set(f"Pump Status: {new_pump_status}")
+
+            # === TIME-OF-DAY RELAY – update only if changed ===
+            new_time_status = "ON" if timer_relay else "OFF"
+            if new_time_status != self._last_time_status:
+                self.time_status_var.set(f"Status: {new_time_status}")
+                self.time_status_lbl.config(
+                    fg="lightgreen" if timer_relay else "orange"
+                )
+                self._last_time_status = new_time_status
+
+            # === MIST CYCLE RELAY – update only if changed ===
+            new_cycle_status = "ON" if cycle_relay else "OFF"
+            if new_cycle_status != self._last_mist_status:
+                self.mist_cycle_status_var.set(f"Status: {new_cycle_status}")
+                self.mist_status_lbl.config(
+                    fg="lightgreen" if cycle_relay else "orange"
+                )
+                self._last_mist_status = new_cycle_status
+
+            new_rain_status = "ON" if rain_relay else "OFF"
+            if new_rain_status != self._last_rain_status:
+                self.rain_cycle_status_var.set(f"Status: {new_rain_status}")
+                self.rain_status_lbl.config(
+                    fg="lightgreen" if rain_relay else "orange"
+                )
+                self._last_rain_status = new_rain_status
+
+    def process_titles_frame(self, frame):
+        try:
+            text = frame.decode(errors="ignore").strip()
+            parts = text.split("|")
+
+            # 🔧 SAFETY: pad missing titles instead of dropping frame
+            while len(parts) < 5:
+                parts.append("")
+
+            main, tank_settings, time_title, mist_title, rain_title = parts[:5]
+
+            # Update StringVars
+            self.main_title_var.set(main)
+            self.tank_settings_title_var.set(tank_settings)
+            self.time_title_var.set(time_title)
+            self.mist_title_var.set(mist_title)
+            self.rain_title_var.set(rain_title)
+
+            # Update canvas text
+            self.canvas.itemconfig(self.main_title_id, text=main)
+            self.canvas.itemconfig(self.tank_settings_title_id, text=tank_settings)
+            self.canvas.itemconfig(self.time_title_id, text=time_title)
+            self.canvas.itemconfig(self.mist_title_id, text=mist_title)
+            self.canvas.itemconfig(self.rain_title_id, text=rain_title)
+
+            print("✅ Titles updated from ESP32:", parts[:5])
+
+        except Exception as e:
+            print("❌ Title frame error:", e)
+
+    def process_settings_frame(self, frame):
+        """Process the settings frame received from ESP32 and update all GUI widgets."""
+        if len(frame) < 20:
+            return  # invalid frame
+
+        try:
+            # --- Unpack ESP32 settings ---
+            high, low, desired = frame[0], frame[1], frame[2]
+            on_h, on_m, off_h, off_m = frame[3], frame[4], frame[5], frame[6]
+            relay_time_state = frame[7]
+            mist_on_min, mist_on_sec = frame[8], frame[9]
+            mist_off_min, mist_off_sec = frame[10], frame[11]
+            relay_cycle_state = frame[12]
+            temp_high, temp_low = frame[13], frame[14]
+            rain_on_min, rain_on_sec = frame[15], frame[16]
+            rain_off_min, rain_off_sec = frame[17], frame[18]
+            rain_relay_state = frame[19]
+            # --- Tank thresholds ---
+            if self.entry_high: self.entry_high.set(high)
+            if self.entry_low: self.entry_low.set(low)
+            if self.entry_desired: self.entry_desired.set(desired)
+
+            # --- Time-of-day ---
+            if self.on_h and self.on_m:
+                self.on_h.set(on_h)
+                self.on_m.set(on_m)
+                self.on_time_str = f"{on_h:02d}:{on_m:02d}"
+            if self.off_h and self.off_m:
+                self.off_h.set(off_h)
+                self.off_m.set(off_m)
+                self.off_time_str = f"{off_h:02d}:{off_m:02d}"
+
+            # --- Mist controller durations ---
+            if hasattr(self, "mist_on_min_spin"): self.mist_on_min_spin.set(mist_on_min)
+            if hasattr(self, "mist_on_sec_spin"): self.mist_on_sec_spin.set(mist_on_sec)
+            if hasattr(self, "mist_off_min_spin"): self.mist_off_min_spin.set(mist_off_min)
+            if hasattr(self, "mist_off_sec_spin"): self.mist_off_sec_spin.set(mist_off_sec)
+
+            # --- Rain controller durations ---
+            if hasattr(self, "rain_on_min_spin"): self.rain_on_min_spin.set(rain_on_min)
+            if hasattr(self, "rain_on_sec_spin"): self.rain_on_sec_spin.set(rain_on_sec)
+            if hasattr(self, "off_min_spin"): self.off_min_spin.set(rain_off_min)
+            if hasattr(self, "off_sec_spin"): self.off_sec_spin.set(rain_off_sec)
+
+            # --- Temperature thresholds ---
+            self.temp_high_var.set(f"{temp_high:02d}")
+            self.temp_low_var.set(f"{temp_low:02d}")
+            self.temp_high_cb.set(temp_high)
+            self.temp_low_cb.set(temp_low)
+            self.temp_high_display.set(f"High: {temp_high}°C")
+            self.temp_low_display.set(f"Low: {temp_low}°C")
+
+            # --- Relay states ---
+            # self.time_status_var.set(f"Status: {'ON' if relay_time_state else 'OFF'}")
+            # self.mist_cycle_status_var.set(f"Status: {'ON' if relay_cycle_state else 'OFF'}")
+            # self.time_status_lbl.config(fg="lightgreen" if relay_time_state else "orange")
+            # self.mist_status_lbl.config(fg="lightgreen" if relay_cycle_state else "orange")
+            # self.rain_cycle_status_var.set(
+            #     f"Status: {'ON' if rain_relay_state else 'OFF'}"
+            # )
+            # self.rain_status_lbl.config(
+            #     fg="lightgreen" if rain_relay_state else "orange"
+            # )
+            pass
+            # Force GUI refresh
+            self.update_idletasks()
+
+        except Exception as e:
+            print("Error processing settings frame:", e)
+
+    def send_titles_to_esp(self):
+        try:
+            parts = [
+                self.main_title_var.get(),
+                self.tank_settings_title_var.get(),
+                self.time_title_var.get(),
+                self.mist_title_var.get(),
+                self.rain_title_var.get()
+            ]
+
+            payload = "|".join(parts).encode("utf-8")
+            frame = b"[" + payload + b"]"
+
+            if self.ser and self.ser.is_open:
+                self.ser.write(frame)
+                print("Sent titles to ESP32:", parts)
+            else:
+                print("Serial not open → titles not sent")
+
+        except Exception as e:
+            print("Error sending titles:", e)
+
+    def send_thresholds_to_esp(self):
+        rain_relay_state = 1 if "ON" in self.rain_cycle_status_var.get() else 0
+
+        """Read all GUI spinboxes and StringVars, pack into frame, and send to ESP32."""
+        try:
+            # --- Tank thresholds ---
+            high = int(self.entry_high.get()) if self.entry_high else 0
+            low = int(self.entry_low.get()) if self.entry_low else 0
+            desired = int(self.entry_desired.get()) if self.entry_desired else 0
+
+            # --- Time HH/MM ---
+            on_h, on_m = (self.on_h.get(), self.on_m.get()) if self.on_h and self.on_m else (0, 0)
+            off_h, off_m = (self.off_h.get(), self.off_m.get()) if self.off_h and self.off_m else (0, 0)
+
+            # --- Mist durations ---
+            mist_on_min = self.mist_on_min_spin.get() if hasattr(self, "mist_on_min_spin") else 0
+            mist_on_sec = self.mist_on_sec_spin.get() if hasattr(self, "mist_on_sec_spin") else 0
+            mist_off_min = self.mist_off_min_spin.get() if hasattr(self, "mist_off_min_spin") else 0
+            mist_off_sec = self.mist_off_sec_spin.get() if hasattr(self, "mist_off_sec_spin") else 0
+
+            # --- Rain durations ---
+            rain_on_min = self.rain_on_min_spin.get() if hasattr(self, "rain_on_min_spin") else 0
+            rain_on_sec = self.rain_on_sec_spin.get() if hasattr(self, "rain_on_sec_spin") else 0
+            rain_off_min = self.off_min_spin.get() if hasattr(self, "off_min_spin") else 0
+            rain_off_sec = self.off_sec_spin.get() if hasattr(self, "off_sec_spin") else 0
+
+            # --- Temperature thresholds ---
+            temp_high = int(self.temp_high_var.get())
+            temp_low = int(self.temp_low_var.get())
+
+            # --- Relay states ---
+            relay_time_state = 1 if "ON" in self.time_status_var.get() else 0
+            relay_cycle_state = 1 if "ON" in self.mist_cycle_status_var.get() else 0
+
+            # --- Pack frame ---
+            payload = struct.pack(
+                ">BBBBBBBBBBBBBBBBBBBB",
+                high, low, desired,
+                on_h, on_m, off_h, off_m,
+                relay_time_state,
+                mist_on_min, mist_on_sec,
+                mist_off_min, mist_off_sec,
+                relay_cycle_state,
+                temp_high, temp_low,
+                rain_on_min, rain_on_sec,
+                rain_off_min, rain_off_sec,
+                rain_relay_state
+            )
+            frame = b"{" + payload + b"}"
+
+            # --- Send ---
+            if self.ser and self.ser.is_open:
+                self.ser.write(frame)
+                print("Sent settings to ESP32:", list(frame))
+            else:
+                print("Serial not open → would have sent:", list(frame))
+
+        except Exception as e:
+            print("Error sending settings:", e)
+
+        # ----- Remember what we sent ----
+
+    # ---------------- HEADER -----------------
+    def draw_header(self):
+        self.main_title_id = self.canvas.create_text(
+            400, 40, text=self.main_title_var.get(), fill="white",
+            font=("Arial", 38, "bold")
+        )
+        self.canvas.tag_bind(self.main_title_id, "<Button-1>",
+                             lambda e: self.start_inline_edit_with_save(
+                                 self.main_title_id,
+                                 self.main_title_var,
+                                 font_size=36,
+                                 save_offset=(+200, 0)
+                             ))
+
+    # -------------- ROUNDED RECTANGLE UTILITY ----------------
+    def round_rect(self, x1, y1, x2, y2, r, outline_color="white", fill="#222222", width=2):
+        points = [
+            x1 + r, y1,
+            x2 - r, y1,
+            x2, y1, x2, y1 + r,
+            x2, y2 - r,
+            x2, y2, x2 - r, y2,
+            x1 + r, y2,
+            x1, y2, x1, y2 - r,
+            x1, y1 + r,
+            x1, y1
+        ]
+        self.canvas.create_polygon(points, smooth=True, outline=outline_color, fill=fill, width=width)
+
+    # ---------------- TANK CARDS -----------------
+    def draw_tank_cards(self):
+        spacing_x = 150
+        base_y = 75
+
+        tank_specs = [
+            (self.ro_title_var, self.ro_tank_var, "#DAA520", 140),
+            (self.drain_title_var, self.drain_tank_var, "#388E3C", 400),
+            (self.chlorine_title_var, self.chlorine_tank_var, "#D32F2F", 660),
+        ]
+        for title_var, var, color, x in tank_specs:
+            self.round_rect(x - 120, base_y, x + 120, base_y + 180, 25,
+                            outline_color=color, fill=color, width=0)
+            title_id = self.canvas.create_text(
+                x, base_y + 25, text=title_var.get(), fill="white",
+                font=("Arial", 20, "bold")
+            )
+            self.canvas.tag_bind(title_id, "<Button-1>",
+                                 lambda e, id=title_id, v=title_var: self.start_inline_edit_with_save(
+                                     id, v, font_size=20,
+                                     save_offset=(+80, 0)
+                                 ))
+            value_lbl = tk.Label(self.canvas, textvariable=var, bg=color,
+                                 fg="white", font=("Arial", 38, "bold"))
+            self.canvas.create_window(x, base_y + 95, window=value_lbl)
+
+    # ---------------- PUMP STATUS -----------------
+    def draw_pump_status(self):
+        tk.Label(self.canvas, text="Pump Status:", fg="white", bg="#007d9b",
+                 font=("Arial", 24, "bold")).place(x=250, y=260)
+
+        self.pump_onoff_label = tk.Label(self.canvas, text="OFF", fg="red", bg="#007d9b",
+                                         font=("Arial", 24, "bold"))
+        self.canvas.create_window(500, 280, window=self.pump_onoff_label)
+
+    # ---------------- SETTINGS -----------------
+    def draw_settings_cards(self):
+        self.round_rect(20, 310, 385, 640, 20, outline_color="white", fill="#007d9b", width=3)
+        self.tank_settings_title_id = self.canvas.create_text(
+            200, 340, text=self.tank_settings_title_var.get(),
+            fill="white", font=("Arial", 24, "bold")
+        )
+        self.canvas.tag_bind(self.tank_settings_title_id, "<Button-1>",
+                             lambda e: self.start_inline_edit_with_save(
+                                 self.tank_settings_title_id,
+                                 self.tank_settings_title_var,
+                                 font_size=20,
+                                 save_offset=(+140, 0)
+                             ))
+
+        self.make_setting_entry("High:", "0", 400)
+        self.make_setting_entry("Low:", "0", 465)
+        self.make_setting_entry("Desired RO:", "0", 530)
+
+        btn_settings = tk.Button(self.canvas, text="Save",
+                                 bg="#28a745", fg="white", font=("Arial", 16, "bold"),
+                                 command=lambda: [self.send_thresholds_to_esp()])
+        self.canvas.create_window(250, 610, window=btn_settings)
+        self.round_rect(395, 310, 780, 640, 20, outline_color="white", fill="#007d9b", width=3)
+        self.time_title_id = self.canvas.create_text(
+            590, 340, text=self.time_title_var.get(),
+            fill="white", font=("Arial", 24, "bold"),
+        )
+        self.canvas.tag_bind(self.time_title_id, "<Button-1>",
+                             lambda e: self.start_inline_edit_with_save(
+                                 self.time_title_id,
+                                 self.time_title_var,
+                                 font_size=24,
+                                 save_offset=(+140, 0)
+                             ))
+        # CLOCK and STATUS
+        self.clock_var = tk.StringVar(value="00:00:00")
+        clock_lbl = tk.Label(self.canvas, textvariable=self.clock_var, bg="#007d9b",
+                             fg="white", font=("Arial", 30, "bold"))
+        self.canvas.create_window(700, 40, window=clock_lbl)
+
+        time_status_lbl = tk.Label(self.canvas, textvariable=self.time_status_var, bg="#007d9b",
+                                   fg="lightgreen", font=("Arial", 20, "bold"))
+        self.canvas.create_window(680, 380, window=time_status_lbl)
+        self.time_status_lbl = time_status_lbl
+        self.create_time_inputs("On Time:", 380, 430, "on")
+        self.create_time_inputs("Off Time:", 380, 530, "off")
+
+        save_time_btn = tk.Button(self.canvas, text="Save", bg="#28a745", fg="white",
+                                  font=("Arial", 16, "bold"),
+                                  command=self.save_time_settings)
+        self.canvas.create_window(550, 610, window=save_time_btn, anchor="w")
+
+    def save_time_settings(self):
+        # store the selected times as strings for later use
+        try:
+            self.on_time_str = f"{self.on_h.get()}:{self.on_m.get()}"
+            self.off_time_str = f"{self.off_h.get()}:{self.off_m.get()}"
+        except Exception:
+            self.on_time_str = None
+            self.off_time_str = None
+        print("Saved On Time →", self.on_time_str)
+        print("Saved Off Time →", self.off_time_str)
+        self.send_thresholds_to_esp()
+
+    def check_time_schedule(self):
+        if not self.on_time_str or not self.off_time_str:
+            return
+        now = time.strftime("%H:%M")
+        if now == self.on_time_str:
+            print("System matched ON time → Turning ON")
+            self.time_status_var.set("Status: ON")
+            self.send_thresholds_to_esp()
+        elif now == self.off_time_str:
+            print("System matched OFF time → Turning OFF")
+            self.time_status_var.set("Status: OFF")
+            self.send_thresholds_to_esp()
+
+    def update_clock(self):
+        current = self.clock_var.get()
+        if current == "00:00:00" or len(current) != 8 or current[2] != ':' or current[5] != ':':
+            self.clock_var.set(time.strftime("%H:%M:%S"))
+        self.check_time_schedule()
+        self.after(1000, self.update_clock)
+
+    def update_statuses(self):
+        if self.on_duration_var.get() != "" and self.off_duration_var.get() != "":
+            self.send_thresholds_to_esp()
+
+    # ---------------- OTHER UI UTILITIES -----------------
+    def make_setting_entry(self, label, default, y):
+        tk.Label(
+            self.canvas,
+            text=label,
+            bg="#007d9b",
+            fg="white",
+            font=("Arial", 20, "bold")
+        ).place(x=30, y=y)
+
+        spin = HorizontalSpinbox(
+            self.canvas,
+            from_=0,
+            to=50,
+            step=1,
+            bg="#007d9b"
+        )
+
+        spin.set(int(default))
+
+        self.canvas.create_window(260, y + 13, window=spin)
+
+        # ENTER → next widget
+        spin.bind("<Return>", lambda e: spin.tk_focusNext().focus())
+
+        if label == "High:":
+            self.entry_high = spin
+        elif label == "Low:":
+            self.entry_low = spin
+        elif label == "Desired RO:":
+            self.entry_desired = spin
+
+    def create_time_inputs(self, label, x, y, mode):
+        tk.Label(
+            self.canvas,
+            text=label,
+            bg="#007d9b",
+            fg="white",
+            font="arial 20 bold"
+        ).place(x=x+30, y=y-45)
+
+        if mode == "on":
+            tk.Label(
+                self.canvas,
+                text="HH",
+                bg="#007d9b",
+                fg="black",
+                font=("Arial", 16, "bold")
+            ).place(x=x +110, y=y - 17)
+
+            tk.Label(
+                self.canvas,
+                text="MM",
+                bg="#007d9b",
+                fg="black",
+                font=("Arial", 16, "bold")
+            ).place(x=x + 290, y=y - 17)
+        tk.Label(self.canvas, text=":", bg="#007d9b",
+                 fg="white", font=("Arial", 28, "bold")
+                 ).place(x=590, y=430)
+        if mode == "off":
+            tk.Label(
+                self.canvas,
+                text="HH",
+                bg="#007d9b",
+                fg="black",
+                font=("Arial", 16, "bold")
+            ).place(x=x + 110, y=y - 17)
+
+            tk.Label(
+                self.canvas,
+                text="MM",
+                bg="#007d9b",
+                fg="black",
+                font=("Arial", 16, "bold")
+            ).place(x=x + 290, y=y - 17)
+
+        hour_sb = HorizontalSpinbox(
+            self.canvas,
+            from_=0,
+            to=23,
+            step=1,
+            bg="#007d9b"
+        )
+        tk.Label(self.canvas, text=":", bg="#007d9b",
+                 fg="white", font=("Arial", 28, "bold")
+                 ).place(x=590, y=530)
+        min_sb = HorizontalSpinbox(
+            self.canvas,
+            from_=0,
+            to=59,
+            step=1,
+            bg="#007d9b"
+        )
+
+        self.canvas.create_window(x + 130, y + 30, window=hour_sb)
+        self.canvas.create_window(x + 310, y + 30, window=min_sb)
+
+        if mode == "on":
+            self.on_h, self.on_m = hour_sb, min_sb
+        else:
+            self.off_h, self.off_m = hour_sb, min_sb
+
+    def draw_mist_controller(self):
+        self.round_rect(20, 650, 385, 1000, 20, outline_color="white", fill="#007d9b", width=3)
+        self.mist_title_id = self.canvas.create_text(
+            200, 680, text=self.mist_title_var.get(),
+            fill="white", font=("Arial", 24, "bold")
+        )
+        self.canvas.tag_bind(self.mist_title_id, "<Button-1>",
+                             lambda e: self.start_inline_edit_with_save(
+                                 self.mist_title_id,
+                                 self.mist_title_var,
+                                 font_size=24,
+                                 save_offset=(+140, 0)
+                             ))
+        mist_status_lbl = tk.Label(self.canvas, textvariable=self.mist_cycle_status_var, bg="#007d9b",
+                                   fg="lightgreen", font=("Arial", 20, "bold"))
+        self.canvas.create_window(300, 715, window=mist_status_lbl)
+        self.mist_status_lbl = mist_status_lbl
+        # ---------- ON DURATION (MM:SS) ---------
+        tk.Label(
+            self.canvas, text="On Duration:",
+            fg="white", bg="#007d9b",
+            font=("Arial", 22, "bold")
+        ).place(x=30, y=720)
+        # MM / SS labels for ON duration
+        tk.Label(
+            self.canvas, text="MM",
+            fg="black", bg="#007d9b",
+            font=("Arial", 16, "bold")
+        ).place(x=100, y=750)
+
+        tk.Label(
+            self.canvas, text="SS",
+            fg="black", bg="#007d9b",
+            font=("Arial", 16, "bold")
+        ).place(x=280, y=750)
+
+        # Minutes
+        self.mist_on_min_spin = HorizontalSpinbox(
+            self.canvas, from_=0, to=120, step=1,wrap=True, bg="#007d9b"
+        )
+        self.mist_on_min_spin.set(0)
+        self.canvas.create_window(120, 800, window=self.mist_on_min_spin)
+
+        tk.Label(self.canvas, text=":", bg="#007d9b",
+                 fg="white", font=("Arial", 28, "bold")
+                 ).place(x=200, y=770)
+
+        # Seconds
+        self.mist_on_sec_spin = HorizontalSpinbox(
+            self.canvas, from_=0, to=59, step=1,wrap=True, bg="#007d9b"
+        )
+        self.mist_on_sec_spin.set(0)
+        self.canvas.create_window(300, 800, window=self.mist_on_sec_spin)
+
+        # ---------- OFF DURATION ----------
+        tk.Label(
+            self.canvas, text="Off Duration:",
+            fg="white", bg="#007d9b",
+            font=("Arial", 22, "bold")
+        ).place(x=30, y=830)
+        # MM / SS labels for ON duration
+        tk.Label(
+            self.canvas, text="MM",
+            fg="black", bg="#007d9b",
+            font=("Arial", 16, "bold")
+        ).place(x=100, y=860)
+
+        tk.Label(
+            self.canvas, text="SS",
+            fg="black", bg="#007d9b",
+            font=("Arial", 16, "bold")
+        ).place(x=280, y=860)
+
+        self.mist_off_min_spin = HorizontalSpinbox(
+            self.canvas, from_=0, to=120, step=1,wrap=True, bg="#007d9b"
+        )
+        self.mist_off_min_spin.set(0)
+        self.canvas.create_window(120, 910, window=self.mist_off_min_spin)
+
+        tk.Label(self.canvas, text=":", bg="#007d9b",
+                 fg="white", font=("Arial", 28, "bold")
+                 ).place(x=200, y=880)
+
+        self.mist_off_sec_spin = HorizontalSpinbox(
+            self.canvas, from_=0, to=59, step=1,wrap=True, bg="#007d9b"
+        )
+        self.mist_off_sec_spin.set(0)
+        self.canvas.create_window(300, 910, window=self.mist_off_sec_spin)
+        save_btn = tk.Button(
+            self.canvas, text="Save",
+            bg="#28a745", fg="white",
+            font=("Arial", 18, "bold"),
+            command=self.send_thresholds_to_esp
+        )
+        self.canvas.create_window(200, 970, window=save_btn)
+    # def make_button_group(self, label, durations, var, buttons, y):
+    #     tk.Label(self.canvas, text=label, fg="white", bg="#007d9b",
+    #              font=("Arial", 22, "bold")).place(x=30, y=y + 10)
+    #
+    #     x_positions = [280, 420, 560, 700]
+    #
+    #     for i, d in enumerate(durations):
+    #         btn = tk.Button(
+    #             self.canvas,
+    #             text=d,
+    #             width=8,
+    #             height=2,
+    #             bg="#444444",
+    #             fg="white",
+    #             font=("Arial", 18, "bold"),
+    #             relief="flat",
+    #             bd=0,
+    #             highlightthickness=4,
+    #             highlightbackground="#007d9b",
+    #             activebackground="#007bff",
+    #             activeforeground="white",
+    #             command=lambda val=d, idx=i: self.update_group(val, var, buttons, idx)
+    #         )
+    #         btn.config(highlightcolor="#00ff00")
+    #
+    #         buttons.append(btn)
+    #         self.canvas.create_window(x_positions[i], y + 30, window=btn, anchor="center")
+    #
+    # def update_group(self, selected, var, buttons, index, force=False):
+    #     if not force and var.get() == selected:
+    #         var.set("")  # clear selection
+    #         for btn in buttons:
+    #             btn.config(bg="#444444")
+    #     else:
+    #         var.set(selected)
+    #         for i, btn in enumerate(buttons):
+    #             btn.config(bg="#007bff" if i == index else "#444444")
+    #     self.update_statuses()
+    #     if not force:
+    #         self.send_thresholds_to_esp()
+    def draw_rain_controller(self):
+        self.round_rect(395, 650, 780, 1000, 20, outline_color="white", fill="#007d9b", width=3)
+        self.rain_title_id = self.canvas.create_text(
+            600, 680, text=self.rain_title_var.get(),
+            fill="white", font=("Arial", 24, "bold")
+        )
+        self.canvas.tag_bind(self.rain_title_id, "<Button-1>",
+                             lambda e: self.start_inline_edit_with_save(
+                                 self.rain_title_id,
+                                 self.rain_title_var,
+                                 font_size=24,
+                                 save_offset=(+140, 0)
+                             ))
+        rain_status_lbl = tk.Label(self.canvas, textvariable=self.rain_cycle_status_var, bg="#007d9b",
+                                   fg="lightgreen", font=("Arial", 20, "bold"))
+        self.canvas.create_window(690, 715, window=rain_status_lbl)
+        self.rain_status_lbl = rain_status_lbl
+        # ---------- ON DURATION (MM:SS) ---------
+        tk.Label(
+            self.canvas, text="On Duration:",
+            fg="white", bg="#007d9b",
+            font=("Arial", 22, "bold")
+        ).place(x=405, y=720)
+        # MM / SS labels for ON duration
+        tk.Label(
+            self.canvas, text="MM",
+            fg="black", bg="#007d9b",
+            font=("Arial", 16, "bold")
+        ).place(x=485, y=750)
+
+        tk.Label(
+            self.canvas, text="SS",
+            fg="black", bg="#007d9b",
+            font=("Arial", 16, "bold")
+        ).place(x=675, y=750)
+
+        # Minutes
+        self.rain_on_min_spin = HorizontalSpinbox(
+            self.canvas, from_=0, to=120, step=1,wrap=True, bg="#007d9b"
+        )
+        self.rain_on_min_spin.set(0)
+        self.canvas.create_window(500, 800, window=self.rain_on_min_spin)
+
+        tk.Label(self.canvas, text=":", bg="#007d9b",
+                 fg="white", font=("Arial", 28, "bold")
+                 ).place(x=590, y=770)
+
+        # Seconds
+        self.rain_on_sec_spin = HorizontalSpinbox(
+            self.canvas, from_=0, to=59, step=1,wrap=True, bg="#007d9b"
+        )
+        self.rain_on_sec_spin.set(0)
+        self.canvas.create_window(690, 800, window=self.rain_on_sec_spin)
+
+
+        # ---------- OFF DURATION ----------
+        tk.Label(
+            self.canvas, text="Off Duration:",
+            fg="white", bg="#007d9b",
+            font=("Arial", 22, "bold")
+        ).place(x=405, y=830)
+        # MM / SS labels for ON duration
+        tk.Label(
+            self.canvas, text="MM",
+            fg="black", bg="#007d9b",
+            font=("Arial", 16, "bold")
+        ).place(x=485, y=860)
+
+        tk.Label(
+            self.canvas, text="SS",
+            fg="black", bg="#007d9b",
+            font=("Arial", 16, "bold")
+        ).place(x=675, y=860)
+
+        self.off_min_spin = HorizontalSpinbox(
+            self.canvas, from_=0, to=120, step=1,wrap=True, bg="#007d9b"
+        )
+        self.off_min_spin.set(0)
+        self.canvas.create_window(500, 910, window=self.off_min_spin)
+
+        tk.Label(self.canvas, text=":", bg="#007d9b",
+                 fg="white", font=("Arial", 28, "bold")
+                 ).place(x=590, y=880)
+
+        self.off_sec_spin = HorizontalSpinbox(
+            self.canvas, from_=0, to=59, step=1,wrap=True, bg="#007d9b"
+        )
+        self.off_sec_spin.set(0)
+        self.canvas.create_window(690, 910, window=self.off_sec_spin)
+        save_btn = tk.Button(
+            self.canvas,
+            text="Save",
+            bg="#28a745",
+            fg="white",
+            font=("Arial", 18, "bold"),
+            command=self.send_thresholds_to_esp
+        )
+
+        self.canvas.create_window(580, 970, window=save_btn)
+
+    def draw_temperature_sensor_block(self):
+        self.round_rect(20, 1010, 780, 1190, 20,
+                        outline_color="white", fill="#007d9b", width=3)
+
+        self.canvas.create_text(
+            400, 1040,
+            text="TEMPERATURE",
+            fill="white",
+            font=("Arial", 24, "bold")
+        )
+
+        self.canvas.create_window(
+            580, 1040,
+            window=tk.Label(
+                self.canvas, textvariable=self.temp_value,
+                bg="#007d9b", fg="white",
+                font=("Arial", 24, "bold")
+            )
+        )
+
+        tk.Label(self.canvas, text="High Temp:",
+                 bg="#007d9b", fg="white",
+                 font=("Arial", 20, "bold")).place(x=50, y=1080)
+
+        self.temp_high_cb = HorizontalSpinbox(
+            self.canvas,
+            from_=0,
+            to=40,
+            step=1,
+            bg="#007d9b"
+        )
+
+        self.temp_high_cb.set(27)
+        self.temp_high_var.set("27")
+        self.temp_high_display.set("High: 27°C")
+
+        self.canvas.create_window(280, 1100, window=self.temp_high_cb)
+
+        tk.Label(self.canvas, text="Low Temp:",
+                 bg="#007d9b", fg="white",
+                 font=("Arial", 20, "bold")).place(x=50, y=1130)
+
+        self.temp_low_cb = HorizontalSpinbox(
+            self.canvas,
+            from_=0,
+            to=40,
+            step=1,
+            bg="#007d9b"
+        )
+        self.temp_low_cb.set(22)
+        self.temp_low_var.set("22")
+        self.temp_low_display.set("Low: 22°C")
+
+        self.canvas.create_window(280, 1150, window=self.temp_low_cb)
+
+        save_btn = tk.Button(
+            self.canvas, text="Save",
+            bg="#28a745", fg="white",
+            font=("Arial", 18, "bold"),
+            command=self.save_temperature_settings
+        )
+        self.canvas.create_window(450, 1130, window=save_btn)
+
+        # self.canvas.create_window(
+        #     650, 1100,
+        #     window=tk.Label(
+        #         self.canvas, textvariable=self.temp_high_display,
+        #         bg="#007d9b", fg="lightgreen",
+        #         font=("Arial", 18, "bold")
+        #     )
+        # )
+
+        # self.canvas.create_window(
+        #     650, 1140,
+        #     window=tk.Label(
+        #         self.canvas, textvariable=self.temp_low_display,
+        #         bg="#007d9b", fg="lightgreen",
+        #         font=("Arial", 18, "bold")
+        #     )
+        # )
+
+    def draw_bottom_right_image(self):
+        self.gui_image = tk.PhotoImage(file="logo.png")
+
+        # Place image at bottom-right
+        self.gui_image_id = self.canvas.create_image(
+            800, 1280,
+            image=self.gui_image,
+            anchor="se"
+        )
+
+        # Keep it pinned on resize
+        self.canvas.bind("<Configure>", self._update_gui_image_position)
+
+    def _update_gui_image_position(self, event):
+        x_offset = 30
+        y_offset = 20
+
+        self.canvas.coords(
+            self.gui_image_id,
+            event.width - x_offset,
+            event.height - y_offset
+        )
+
+    # -------------- UPDATED WITH VALIDATION -------------------
+    def save_temperature_settings(self):
+        try:
+            high = int(self.temp_high_cb.get())
+            low = int(self.temp_low_cb.get())
+        except Exception:
+            messagebox.showerror("Error", "Invalid temperature value")
+            return
+        # ---- VALIDATION ----
+        if high <= low:
+            messagebox.showerror("Invalid Temperature",
+                                 "HIGH temperature must be GREATER than LOW temperature.")
+            return
+        self.temp_high_display.set(f"High: {high}°C")
+        self.temp_low_display.set(f"Low: {low}°C")
+        print(f"Saved Temp → High:{high} Low:{low}")
+        self.temp_high_var.set(f"{high:02d}")
+        self.temp_low_var.set(f"{low:02d}")
+        self.send_thresholds_to_esp()
+        self.temp_high_cb.set(f"{high:02d}")
+        self.temp_low_cb.set(f"{low:02d}")
+
+    # ---------------- INLINE TITLE EDITOR -----------------
+    def start_inline_edit_with_save(self, text_id, var, font_size=14, save_offset=(+120, 0)):
+        if self._inline_editor is not None:
+            self.commit_inline_edit()
+
+        coords = self.canvas.coords(text_id)
+        if not coords:
+            return
+        x, y = coords[0], coords[1]
+
+        # Create the inline Entry
+        entry = tk.Entry(self, width=30, font=("Arial", font_size))
+        entry.insert(0, var.get())
+        entry_window = self.canvas.create_window(x, y, window=entry)
+
+        # Create Save button
+        save_btn = tk.Button(self, text="Save", bg="#28a745", fg="white",
+                             command=lambda: self.commit_inline_edit())
+        save_x = x + save_offset[0]
+        save_y = y + save_offset[1]
+        save_window = self.canvas.create_window(save_x, save_y, window=save_btn)
+
+        self._inline_editor = (entry, entry_window, save_btn, save_window, text_id, var)
+
+        # Focus and show keyboard
+        entry.focus_set()
+        self.show_keyboard()
+
+        # Bind focus events
+        entry.bind("<FocusIn>", lambda e: self.show_keyboard())
+        # entry.bind("<FocusOut>", lambda e: self.hide_keyboard())
+
+        # Pressing Enter saves
+        entry.bind("<Return>", lambda e: self.commit_inline_edit())
+
+    def commit_inline_edit(self):
+        if self._inline_editor is None:
+            return
+        entry, entry_window, save_btn, save_window, text_id, var = self._inline_editor
+        new_text = entry.get().strip()
+        if new_text == "":
+            new_text = var.get()
+        var.set(new_text)
+        try:
+
+            self.canvas.itemconfig(text_id, text=new_text)
+            self.canvas.delete(entry_window)
+            self.canvas.delete(save_window)
+            entry.destroy()
+            save_btn.destroy()
+        except Exception:
+            pass
+        self._inline_editor = None
+        self.hide_keyboard()
+        self.send_titles_to_esp()
+
+if __name__ == "__main__":
+    app = TankMonitorApp()
+    app.mainloop()
+terrarium_V15

@@ -1,0 +1,178 @@
+#include <Arduino.h>
+#include <OneWire.h>
+#include <DallasTemperature.h>
+
+// ---------------- ULTRASONIC PINS ----------------
+#define TRIG1 2
+#define ECHO1 3
+#define TRIG2 4
+#define ECHO2 5
+#define TRIG3 6
+#define ECHO3 7
+
+// ---------------- RELAYS ----------------
+#define RELAY_LEVEL_PIN 8
+#define RELAY_TIMER_PIN 9
+#define RELAY_MIST_PIN 10
+#define RELAY_TIMER_INPUT 11   // (kept, unused)
+#define RELAY_RAIN_PIN 18
+
+// ---------------- TEMPERATURE ----------------
+#define ONE_WIRE_BUS 12
+OneWire oneWire(ONE_WIRE_BUS);
+DallasTemperature sensors(&oneWire); 
+
+// ---------------- CONSTANTS ----------------
+const int TANK_HEIGHT_CM = 45;
+
+// ---------------- VALUES FROM ESP32 ----------------
+// ESP32 ➜ Arduino
+uint8_t highLevel = 40;
+uint8_t lowLevel = 5;
+uint8_t desiredROLevel = 35; 
+bool timerRelayState = false;
+bool rainCycleState = false;
+bool mistCycleState = false;   // NEW
+
+// ---------------- STATES ----------------
+bool pumpStateLevel = false;
+bool pumpStateTime  = false;
+bool rainState = false;
+bool mistState = false;       
+
+// ---------------- SERIAL RX ----------------
+uint8_t rxBuf[6];   // EXACTLY 5 BYTES
+bool receiving = false;
+uint8_t rxIndex = 0;
+
+// ---------------- SENSOR FUNCTIONS ----------------
+long readUltrasonic(int trigPin, int echoPin) {
+  digitalWrite(trigPin, LOW);
+  delayMicroseconds(2);
+  digitalWrite(trigPin, HIGH);
+  delayMicroseconds(10);
+  digitalWrite(trigPin, LOW);
+
+  long duration = pulseIn(echoPin, HIGH, 30000);
+  long distance = duration * 0.034 / 2;
+  return constrain(distance, 0, TANK_HEIGHT_CM);
+}
+
+int getLevel(int trigPin, int echoPin) {
+  return TANK_HEIGHT_CM - readUltrasonic(trigPin, echoPin);
+}
+
+// ---------------- CONTROL LOGIC ----------------
+void controlLevel(int ro, int drain, int chl) {
+  if (ro <= desiredROLevel && drain < highLevel && chl > lowLevel) {
+    digitalWrite(RELAY_LEVEL_PIN, LOW);
+    pumpStateLevel = true;
+  } else {
+    digitalWrite(RELAY_LEVEL_PIN, HIGH);
+    pumpStateLevel = false;
+  }
+}
+
+void controlTimer() {
+  if (timerRelayState) {
+    digitalWrite(RELAY_TIMER_PIN, LOW);
+    pumpStateTime = true;
+  } else {
+    digitalWrite(RELAY_TIMER_PIN, HIGH);
+    pumpStateTime = false;
+  }
+}
+
+// ---------------- MIST & RAIN  ----------------
+void controlRainMist() {
+  rainState = rainCycleState;
+  mistState = mistCycleState;
+
+  digitalWrite(RELAY_RAIN_PIN, rainState ? LOW : HIGH);
+  digitalWrite(RELAY_MIST_PIN, mistState ? LOW : HIGH);
+}
+
+
+// ---------------- RECEIVE FROM ESP32 ----------------
+// FORMAT:
+// < highLevel, lowLevel, desiredRO, timer, mistCycleState, rainCycle >
+void readFromESP32() {
+  while (Serial.available()) {
+    uint8_t c = Serial.read();
+
+    if (c == '<') {
+      receiving = true;
+      rxIndex = 0;
+    }
+    else if (c == '>') {
+      if (receiving && rxIndex == 6) {
+        highLevel       = rxBuf[0];
+        lowLevel        = rxBuf[1];
+        desiredROLevel  = rxBuf[2];
+        timerRelayState = rxBuf[3];
+        mistCycleState  = rxBuf[4];
+        rainCycleState  = rxBuf[5];
+      }
+      receiving = false;
+      rxIndex = 0;
+    }
+    else if (receiving && rxIndex < 6) {
+      rxBuf[rxIndex++] = c;
+    }
+  }
+}
+
+// ---------------- SETUP ----------------
+void setup() {
+  Serial.begin(9600);
+
+  pinMode(TRIG1, OUTPUT); pinMode(ECHO1, INPUT);
+  pinMode(TRIG2, OUTPUT); pinMode(ECHO2, INPUT);
+  pinMode(TRIG3, OUTPUT); pinMode(ECHO3, INPUT);
+
+  pinMode(RELAY_LEVEL_PIN, OUTPUT);
+  pinMode(RELAY_TIMER_PIN, OUTPUT);
+  pinMode(RELAY_MIST_PIN, OUTPUT);
+  pinMode(RELAY_RAIN_PIN, OUTPUT);
+
+  // Relays OFF (active LOW)
+  digitalWrite(RELAY_LEVEL_PIN, HIGH);
+  digitalWrite(RELAY_TIMER_PIN, HIGH);
+  digitalWrite(RELAY_MIST_PIN, HIGH);
+  digitalWrite(RELAY_RAIN_PIN, HIGH);
+
+  sensors.begin();
+}
+
+// ---------------- LOOP ----------------
+void loop() {
+
+  readFromESP32();
+
+  int ro = getLevel(TRIG1, ECHO1);
+  int dr = getLevel(TRIG2, ECHO2);
+  int cl = getLevel(TRIG3, ECHO3);
+
+  controlLevel(ro, dr, cl);
+  controlTimer();
+  controlRainMist();
+
+  sensors.requestTemperatures();
+  uint8_t temp = (uint8_t)sensors.getTempCByIndex(0);
+
+  // ---------------- SEND STATUS TO ESP32 ----------------
+  // FORMAT:
+  // < ro, dr, cl, pumpLevel, pumpTimer, mist, rain, temp >
+  Serial.write('<');
+  Serial.write((uint8_t)ro);
+  Serial.write((uint8_t)dr);
+  Serial.write((uint8_t)cl);
+  Serial.write((uint8_t)(pumpStateLevel ? 1 : 0));
+  Serial.write((uint8_t)(pumpStateTime  ? 1 : 0));
+  Serial.write((uint8_t)(mistState ? 1 : 0)); 
+  Serial.write((uint8_t)(rainState ? 1 : 0));  
+  Serial.write(temp);
+  Serial.write('>');
+
+  delay(1000);
+}

@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#062b36">
+<title>Terrarium | Control Dashboard</title><link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<!-- Shared video background: remains running behind every page -->
+<video class="aquascape-background" autoplay muted loop playsinline><source src="./aquascape.mp4" type="video/mp4"></video><div class="background-overlay"></div>
+<div class="app-shell">
+<header class="topbar"><a class="brand" href="#home"><span class="brand-icon">✦</span><span>TERRARIUM</span></a><div class="topbar-right"><span class="live-indicator"></span><span>SMART ENVIRONMENT CONTROL</span><time id="headerClock">--:--:--</time></div></header>
+<main class="main-content">
+<section class="page home-page active" id="home" data-page="0"><div class="home-copy glass-card"><p class="eyebrow">WELCOME TO YOUR LIVING ECOSYSTEM</p><h1>TERRARIUM<span>.</span></h1><p class="hero-description">A smart environment. A balanced ecosystem. Complete control.</p><button class="button button-primary" data-go="1">OPEN DASHBOARD <span>→</span></button><div class="home-meta"><span>CONTROL SYSTEM</span><span>01 <i>/</i> 05</span></div></div><div class="home-note"><span class="note-line"></span><span>MONITOR · AUTOMATE · MAINTAIN</span></div></section>
+<section class="page" id="tanks" data-page="1"><div class="page-heading"><div><p class="eyebrow">LIVE MONITORING</p><h2>Tank levels <span>&</span> pump</h2><p class="subheading">Monitor the water levels in all three tanks.</p></div><span class="page-number">02 / 05</span></div>
+<div class="tank-grid"><article class="info-card tank-card accent-gold"><div class="card-top"><span class="tank-symbol">◉</span><span class="mini-tag">WATER LEVEL</span></div><h3>RO TANK</h3><div class="reading"><strong id="roValue">0</strong><span>cm</span></div><div class="meter"><span style="width:0%"></span></div><p class="card-foot">Reverse osmosis water</p></article>
+<article class="info-card tank-card accent-green"><div class="card-top"><span class="tank-symbol">◉</span><span class="mini-tag">WATER LEVEL</span></div><h3>DRAIN TANK</h3><div class="reading"><strong id="drainValue">0</strong><span>cm</span></div><div class="meter"><span style="width:0%"></span></div><p class="card-foot">Drain water collection</p></article>
+<article class="info-card tank-card accent-red"><div class="card-top"><span class="tank-symbol">◉</span><span class="mini-tag">WATER LEVEL</span></div><h3>CHLORINE TANK</h3><div class="reading"><strong id="chlorineValue">0</strong><span>cm</span></div><div class="meter"><span style="width:0%"></span></div><p class="card-foot">Chlorine solution level</p></article></div>
+<div class="pump-strip glass-card"><div><p class="eyebrow">SYSTEM STATUS</p><strong>PUMP STATUS</strong></div><span id="pumpStatus" class="status-pill status-off">● PUMP: OFF</span></div>
+<div class="settings-card glass-card"><div class="section-title"><div><p class="eyebrow">CONFIGURATION</p><h3>Tank settings</h3></div><span class="settings-icon">⚙</span></div><div class="setting-grid">
+<div class="setting-item"><label>HIGH LEVEL</label><div class="stepper" data-min="0" data-max="50"><button data-step="-1">−</button><output>0</output><button data-step="1">+</button></div></div>
+<div class="setting-item"><label>LOW LEVEL</label><div class="stepper" data-min="0" data-max="50"><button data-step="-1">−</button><output>0</output><button data-step="1">+</button></div></div>
+<div class="setting-item"><label>DESIRED RO</label><div class="stepper" data-min="0" data-max="50"><button data-step="-1">−</button><output>0</output><button data-step="1">+</button></div></div></div><button class="button button-secondary" data-save="Tank settings">SAVE SETTINGS</button></div></section>
+<section class="page" id="time" data-page="2"><div class="page-heading"><div><p class="eyebrow">AUTOMATION SCHEDULE</p><h2>Time Of The <span>Day</span></h2><p class="subheading">Set the daily operating schedule.</p></div><span class="page-number">03 / 05</span></div>
+<div class="clock-panel glass-card"><p class="eyebrow">CURRENT LOCAL TIME</p><div id="largeClock">--:--:--</div><span class="clock-caption">SYSTEM CLOCK</span></div>
+<div class="time-grid"><article class="time-card glass-card"><div class="time-card-heading"><span class="time-icon">▶</span><div><p class="eyebrow">START SCHEDULE</p><h3>ON TIME</h3></div></div><div class="time-inputs"><div class="setting-item"><label>HOUR</label><div class="stepper" data-min="0" data-max="23" data-pad="2"><button data-step="-1">−</button><output>00</output><button data-step="1">+</button></div></div><b>:</b><div class="setting-item"><label>MINUTE</label><div class="stepper" data-min="0" data-max="59" data-pad="2"><button data-step="-1">−</button><output>00</output><button data-step="1">+</button></div></div></div></article>
+<article class="time-card glass-card"><div class="time-card-heading"><span class="time-icon stop-icon">■</span><div><p class="eyebrow">STOP SCHEDULE</p><h3>OFF TIME</h3></div></div><div class="time-inputs"><div class="setting-item"><label>HOUR</label><div class="stepper" data-min="0" data-max="23" data-pad="2"><button data-step="-1">−</button><output>00</output><button data-step="1">+</button></div></div><b>:</b><div class="setting-item"><label>MINUTE</label><div class="stepper" data-min="0" data-max="59" data-pad="2"><button data-step="-1">−</button><output>00</output><button data-step="1">+</button></div></div></div></article></div>
+<div class="center-action"><button class="button button-primary" data-save="Time settings">SAVE TIME</button><div class="current-status">
+    SCHEDULE STATUS
+    <strong id="timePageStatus" class="status-pill status-off">
+        ● UNKNOWN
+    </strong>
+</div></div></section>
+<section class="page" id="cycles" data-page="3"><div class="page-heading"><div><p class="eyebrow">ENVIRONMENT AUTOMATION</p><h2>Mist <span>&</span> rain</h2><p class="subheading">Configure the ON and OFF cycle durations.</p></div><span class="page-number">04 / 05</span></div><div class="cycle-grid">
+<article class="cycle-card glass-card mist-card"><div class="cycle-heading"><span class="cycle-icon">〰</span><div><p class="eyebrow">HUMIDITY CONTROL</p><h3>MIST CONTROLLER</h3></div></div>
+<div class="duration-block"><label>ON DURATION</label><div class="duration-row"><div class="stepper" data-min="0" data-max="120"><button data-step="-1">−</button><output>0</output><button data-step="1">+</button></div><span>MIN</span><div class="stepper" data-min="0" data-max="59" data-pad="2"><button data-step="-1">−</button><output>00</output><button data-step="1">+</button></div><span>SEC</span></div></div>
+<div class="duration-block"><label>OFF DURATION</label><div class="duration-row"><div class="stepper" data-min="0" data-max="120"><button data-step="-1">−</button><output>0</output><button data-step="1">+</button></div><span>MIN</span><div class="stepper" data-min="0" data-max="59" data-pad="2"><button data-step="-1">−</button><output>00</output><button data-step="1">+</button></div><span>SEC</span></div></div><button class="button button-secondary" data-save="Mist settings">SAVE MIST</button>
+<div class="relay-status-row">
+    <span>MIST STATUS</span>
+    <span id="mistPageStatus" class="status-pill status-off">
+        ● UNKNOWN
+    </span>
+</div></article>
+<article class="cycle-card glass-card rain-card"><div class="cycle-heading"><span class="cycle-icon">☂</span><div><p class="eyebrow">WATERING CONTROL</p><h3>RAIN CONTROLLER</h3></div></div>
+<div class="duration-block"><label>ON DURATION</label><div class="duration-row"><div class="stepper" data-min="0" data-max="120"><button data-step="-1">−</button><output>0</output><button data-step="1">+</button></div><span>MIN</span><div class="stepper" data-min="0" data-max="59" data-pad="2"><button data-step="-1">−</button><output>00</output><button data-step="1">+</button></div><span>SEC</span></div></div>
+<div class="duration-block"><label>OFF DURATION</label><div class="duration-row"><div class="stepper" data-min="0" data-max="120"><button data-step="-1">−</button><output>0</output><button data-step="1">+</button></div><span>MIN</span><div class="stepper" data-min="0" data-max="59" data-pad="2"><button data-step="-1">−</button><output>00</output><button data-step="1">+</button></div><span>SEC</span></div></div><button class="button button-secondary" data-save="Rain settings">SAVE RAIN</button>
+<div class="relay-status-row">
+    <span>RAIN STATUS</span>
+    <span id="rainPageStatus" class="status-pill status-off">
+        ● UNKNOWN
+    </span>
+</div></article></div></section>
+<section class="page" id="temperature" data-page="4"><div class="page-heading"><div><p class="eyebrow">CLIMATE MONITORING</p><h2>Temperature <span>control</span></h2><p class="subheading">Monitor the environment and set temperature limits.</p></div><span class="page-number">05 / 05</span></div>
+<div class="temperature-layout"><div class="temperature-card glass-card">
+    <p class="eyebrow">LIVE TEMPERATURE</p>
+
+    <div class="temperature-reading">
+        <strong id="temperatureValue">--</strong><span>°C</span>
+    </div>
+
+    <p class="sensor-message" id="sensorMessage">
+        Waiting for sensor data
+    </p>
+
+    <div class="sensor-line" id="sensorConnection">
+        <span></span> SENSOR CONNECTION PENDING
+    </div>
+</div>
+<div class="temp-settings glass-card"><div class="section-title"><div><p class="eyebrow">TEMPERATURE LIMITS</p><h3>Set your range</h3></div><span class="settings-icon">⚙</span></div>
+<div class="temp-setting-row"><div><strong>HIGH TEMPERATURE</strong><small>Maximum limit</small></div><div class="stepper" data-min="0" data-max="40" data-initial="27"><button data-step="-1">−</button><output>27</output><button data-step="1">+</button></div></div>
+<div class="temp-setting-row"><div><strong>LOW TEMPERATURE</strong><small>Minimum limit</small></div><div class="stepper" data-min="0" data-max="40" data-initial="22"><button data-step="-1">−</button><output>22</output><button data-step="1">+</button></div></div><button class="button button-primary full-button" data-save="Temperature settings">SAVE TEMPERATURE</button></div></div></section>
+</main>
+<nav class="bottom-nav" aria-label="Dashboard pages"><button class="nav-button active" data-go="0"><span>⌂</span><small>HOME</small></button><button class="nav-button" data-go="1"><span>▤</span><small>TANKS</small></button><button class="nav-button" data-go="2"><span>◷</span><small>TIME</small></button><button class="nav-button" data-go="3"><span>≋</span><small>MIST / RAIN</small></button><button class="nav-button" data-go="4"><span>♨</span><small>TEMP</small></button></nav>
+<div id="toast" role="status" aria-live="polite"></div></div><script src="./app.js"></script></body></html>

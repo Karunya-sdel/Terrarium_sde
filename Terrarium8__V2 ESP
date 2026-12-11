@@ -1,0 +1,1094 @@
+#include <WiFi.h>
+#include <WebServer.h>
+#include <Wire.h>
+#include "RTClib.h"
+
+WebServer server(80);
+RTC_DS1307 rtc;
+
+// ===== Wi-Fi AP =====
+const char* ssid = "TankMonitorUI";
+const char* password = "12345678";
+
+// ===== Pins =====
+#define RELAY_PIN_TIME  32
+#define RELAY_PIN_CYCLE 33  
+#define RELAY_PIN_RAIN  25  
+
+bool newNanoData = false;
+// ===== Relay Variables =====
+bool relayCycleState = false;
+bool relayTimeState = false;
+bool cycleActive = false;
+// ===== UI TITLES =====
+String titleMain        = "TERRARIUM";
+String titleTankSetting = "TANK SETTINGS";
+String titleTime        = "TIME OF THE DAY";
+String titleMist        = "MIST CONTROLLER";
+String titleRain        = "RAIN CONTROLLER";
+
+// ===== Cycle Timing / Durations =====    
+unsigned long lastToggleTime = 0;
+unsigned long lastTimeSend = 0;
+
+// ===== Time-of-Day  =====
+String savedOnTime = "";
+String savedOffTime = "";
+
+// ===== Tank Levels =====
+int highLevel = 0;
+int lowLevel = 0;
+int desiredRO = 0;
+
+// ===== Parsed schedule and durations =====
+uint16_t onTimeMinutes = 0;      
+uint16_t offTimeMinutes = 0;    
+uint8_t onMin = 0;
+uint8_t onSec = 0;
+uint8_t offMin = 0;
+uint8_t offSec = 0;
+// ===== Rain Cycle Variables =====
+bool rainRelayState = false;
+bool rainPulseActive = false;
+unsigned long rainLastToggleTime = 0;
+unsigned long rainRelayOnMs = 0;
+
+uint8_t rainOnMin = 0;
+uint8_t rainOnSec = 0;
+uint8_t rainOffMin = 0;
+uint8_t rainOffSec = 0;
+
+// ===== Nano Serial Variables =====
+String serialBuffer = "";
+int roLevel = 0;
+int drainLevel = 0;
+int chlorineLevel = 0;
+// ===== Status Variables from Nano =====
+String pumpStatus = "OFF";      
+String timerStatus = "OFF";      
+String cycleStatus = "OFF"; 
+String rainStatus = "OFF";
+ 
+int temperatureC = 0;
+int tempHigh = 0;
+int tempLow = 0;
+bool pulseActive = false;        // ONE-SHOT control
+unsigned long relayOnMs = 0;     // Calculated ON time
+
+// ===== Parse Nano Data (text lines) =====
+void parseNanoData(const char* data) {
+  int ro = 0, drain = 0, chl = 0;
+  char pump[8] = "";
+  char timer[8] = "";
+  char cycle[8] = "";
+
+  if (sscanf(data, "RO:%d DRAIN:%d CHLORINE:%d PUMP:%7s", &ro, &drain, &chl, pump) == 4) {
+    roLevel = ro;
+    drainLevel = drain;
+    chlorineLevel = chl;
+    pumpStatus = String(pump);
+  }
+  else if (sscanf(data, "TIMER:%7s", timer) == 1) {
+    timerStatus = String(timer);
+  }
+  else if (sscanf(data, "CYCLE:%7s", cycle) == 1) {
+    cycleStatus = String(cycle);
+  }
+
+  Serial.print("Parsed from Nano: ");
+  Serial.println(data);
+}
+
+// Send thresholds to Nano (binary framed)
+void sendThresholdsToNanoBinary() {
+  uint8_t frame[6];  
+  frame[0] = (uint8_t)max(0, min(255, highLevel));        
+  frame[1] = (uint8_t)max(0, min(255, lowLevel));          
+  frame[2] = (uint8_t)max(0, min(255, desiredRO));
+  frame[3] = relayTimeState ? 1 : 0;          
+  frame[4] = relayCycleState ? 1 : 0;
+  frame[5] = rainRelayState ? 1 : 0;
+  // Send to Nano on Serial2
+  Serial2.write('<');          
+  Serial2.write(frame, 6);    
+  Serial2.write('>');
+
+  // Debug print to primary Serial (kept human-readable)
+  Serial.print("< ");
+
+  for (int i = 0; i < 6; ++i) {
+    Serial.print(frame[i], DEC);
+    Serial.print(' ');
+  }
+  Serial.println(">");
+}
+
+void safeSendToNano() {
+  static unsigned long lastSend = 0;
+  if (millis() - lastSend > 300) {  
+    sendThresholdsToNanoBinary();
+    sendStatusToPC();
+    lastSend = millis();
+  }
+}
+
+// Send status to PC (desktop GUI) as binary frame
+void sendStatusToPC() {
+  uint8_t frame[8];
+
+  frame[0] = (uint8_t)roLevel;
+  frame[1] = (uint8_t)drainLevel;
+  frame[2] = (uint8_t)chlorineLevel;
+
+  // Actual relay feedback received from Arduino Nano
+  frame[3] = (timerStatus == "ON") ? 1 : 0;
+  frame[4] = (cycleStatus == "ON") ? 1 : 0;
+  frame[5] = (pumpStatus == "ON") ? 1 : 0;
+  frame[6] = (rainStatus == "ON") ? 1 : 0;
+
+  frame[7] = (uint8_t)temperatureC;
+
+  Serial.write('<');
+  Serial.write(frame, 8);
+  Serial.write('>');
+}
+
+// Send RTC time to PC (text: <T H M S>)
+void sendTimeToPC() {
+  DateTime now = rtc.now();
+  Serial.write('<');      
+  Serial.write('T');    
+  Serial.write((uint8_t)now.hour());    
+  Serial.write((uint8_t)now.minute());  
+  Serial.write((uint8_t)now.second());  
+  Serial.write('>');  
+}
+
+// Send all settings to GUI as 19-byte binary frame
+void sendAllSettingsToGUIBinary() {
+    uint8_t frame[20];
+    frame[0] = (uint8_t)highLevel;
+    frame[1] = (uint8_t)lowLevel;
+    frame[2] = (uint8_t)desiredRO;
+
+    // send onTime as HH,MM
+    frame[3] = (uint8_t)((onTimeMinutes / 60) & 0xFF);
+    frame[4] = (uint8_t)((onTimeMinutes % 60) & 0xFF);
+    frame[5] = (uint8_t)((offTimeMinutes / 60) & 0xFF);
+    frame[6] = (uint8_t)((offTimeMinutes % 60) & 0xFF);
+
+    frame[7]  = relayTimeState ? 1 : 0;     // Time-of-day relay
+    frame[8]  = onMin;
+    frame[9]  = onSec;
+    frame[10] = offMin;
+    frame[11] = offSec;
+    frame[12] = relayCycleState ? 1 : 0; //Mist Controller
+    frame[13] = (uint8_t)tempHigh;
+    frame[14] = (uint8_t)tempLow;
+    frame[15] = rainOnMin;
+    frame[16] = rainOnSec;
+    frame[17] = rainOffMin;
+    frame[18] = rainOffSec;
+    frame[19] = rainRelayState ? 1 : 0; //Rain Controller
+    Serial.write('{');        
+    Serial.write(frame, 20);  
+    Serial.write('}');        
+}
+
+// ===== Read Data From Nano (binary framed) =====
+void readFromNanoBinary() {
+  static bool receiving = false;
+  static uint8_t buffer[8];
+  static uint8_t index = 0;
+
+  while (Serial2.available()) {
+    uint8_t c = Serial2.read();
+    //if (c >= 32 && c <= 126) Serial.write(c);
+
+    if (c == '<') {  
+      receiving = true;
+      index = 0;
+    }
+    else if (c == '>') {  
+      if (receiving && index == 8) {
+        roLevel = buffer[0];
+        drainLevel = buffer[1];
+        chlorineLevel = buffer[2];
+        pumpStatus = (buffer[3] ? "ON" : "OFF");
+        timerStatus = (buffer[4] ? "ON" : "OFF");
+        cycleStatus = (buffer[5] ? "ON" : "OFF");
+        rainStatus  = (buffer[6] ? "ON" : "OFF");
+        temperatureC = buffer[7];
+        newNanoData = true;
+        // relayTimeState = (timerStatus == "ON");
+        // relayCycleState = (cycleStatus == "ON");
+        // rainRelayState = (rainStatus == "ON");
+        // safeSendToNano();
+      }
+      receiving = false;
+      index = 0;
+    }
+    else if (receiving && index < 8) {
+      buffer[index++] = c;
+    }
+  }
+}
+
+// ===== Read Data From GUI over USB Serial (19-byte framed) =====
+void readFromGUISerial() {
+  static bool receiving = false;
+  static uint8_t buffer[20];
+  static uint8_t index = 0;
+
+  while (Serial.available()) {
+    int cb = Serial.read();
+    if (cb < 0) break;
+    uint8_t c = (uint8_t)cb;
+
+    if (c == '{') { receiving = true; index = 0; continue; }
+    if (c == '}') {
+      if (receiving && index == 20) {
+        highLevel   = buffer[0];
+        lowLevel    = buffer[1];
+        desiredRO   = buffer[2];
+
+        uint8_t onH  = buffer[3];
+        uint8_t onM  = buffer[4];
+        uint8_t offH = buffer[5];
+        uint8_t offM = buffer[6];
+
+        relayTimeState  = buffer[7];
+
+        onMin  = buffer[8];
+        onSec  = buffer[9];
+        offMin = buffer[10];
+        offSec = buffer[11];
+
+        relayCycleState = buffer[12];
+
+        tempHigh = buffer[13];
+        tempLow  = buffer[14];
+
+        rainOnMin  = buffer[15];
+        rainOnSec  = buffer[16];
+        rainOffMin = buffer[17];
+        rainOffSec = buffer[18];
+        rainRelayState = buffer[19];
+        onTimeMinutes  = (onH * 60) + onM;
+        offTimeMinutes = (offH * 60) + offM;
+
+        char buf[6];
+        sprintf(buf, "%02d:%02d", onTimeMinutes / 60, onTimeMinutes % 60);
+        savedOnTime = String(buf);
+        sprintf(buf, "%02d:%02d", offTimeMinutes / 60, offTimeMinutes % 60);
+        savedOffTime = String(buf);
+
+        // ===== Mist Relay One-Shot =====
+        unsigned long onMs  = (onMin * 60000UL) + (onSec * 1000UL);
+        unsigned long offMs = (offMin * 60000UL) + (offSec * 1000UL);
+
+        if (offMs > onMs && onMs > 0) {
+          relayOnMs = offMs - onMs;
+          pulseActive = true;
+          relayCycleState = true;
+          digitalWrite(RELAY_PIN_CYCLE, HIGH);
+          lastToggleTime = millis();
+        } else {
+          pulseActive = false;
+          relayCycleState = false;
+          digitalWrite(RELAY_PIN_CYCLE, LOW);
+        }
+
+        // ===== Rain Relay One-Shot =====
+        unsigned long rainOnMs  = (rainOnMin * 60000UL) + (rainOnSec * 1000UL);
+        unsigned long rainOffMs = (rainOffMin * 60000UL) + (rainOffSec * 1000UL);
+
+        if (rainOffMs > rainOnMs && rainOnMs > 0) {
+          rainRelayOnMs = rainOffMs - rainOnMs;
+          rainPulseActive = true;
+          rainRelayState = true;
+          digitalWrite(RELAY_PIN_RAIN, HIGH);
+          rainLastToggleTime = millis();
+        } else {
+          rainPulseActive = false;
+          rainRelayState = false;
+          digitalWrite(RELAY_PIN_RAIN, LOW);
+        }
+
+        safeSendToNano();
+        sendAllSettingsToGUIBinary();
+      }
+      receiving = false;
+      index = 0;
+      continue;
+    }
+
+    if (receiving) {
+      if (index < sizeof(buffer)) buffer[index++] = c;
+      else { receiving = false; index = 0; }
+    }
+  }
+}
+void sendTitlesToPC() {
+  Serial.print("[");
+  Serial.print(titleMain);        Serial.print("|");
+  Serial.print(titleTankSetting); Serial.print("|");
+  Serial.print(titleTime);        Serial.print("|");
+  Serial.print(titleMist);        Serial.print("|");
+  Serial.print(titleRain);
+  Serial.println("]");
+}
+
+// ===== HTML UI =====
+String htmlPage = R"html(
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name='viewport' content='width=device-width, initial-scale=1.0'>
+<title>Tank Monitor</title>
+<style>
+  body { font-family:'Poppins',sans-serif; background:#fff; margin:0; padding:0; overflow-x:hidden; }
+  html { scroll-behavior:smooth; }
+  section { min-height:auto; padding:15px; border-bottom:1px solid #eee; }
+  h1,h2,h3 { text-align:center; margin:8px 0; }
+  .tank-container { display:flex; flex-wrap:wrap; justify-content:center; gap:15px; margin-top:10px; }
+  .tank { width:90px; height:90px; border:2px solid #333; border-radius:10px; position:relative; background:#f9f9f9; }
+  .level-text { position:absolute; top:40%; left:0; right:0; text-align:center; font-weight:bold; }
+  .tank-label { text-align:center; margin-top:5px; font-weight:600; }
+  .info-box { font-size:16px; margin:5px 0; text-align:center; }
+  input,button { padding:6px 10px; border-radius:6px; border:1px solid #aaa; margin:3px; }
+  button { background:#007bff; color:#fff; border:none; cursor:pointer; }
+  button:active { background:#0056b3; }
+  .btn-group { display:flex; flex-wrap:wrap; justify-content:center; gap:6px; }
+  .status { text-align:center; margin:8px 0; font-weight:bold; }
+  .btn-selected {
+    background: #28a745 !important;
+    color: white !important;
+    font-weight: bold;
+  }
+</style>
+</head>
+<body>
+<!-- ========== TANK MONITOR SECTION ========== -->
+<section id='tankSection'>
+  <h1 id='mainHeading' contenteditable='true'>TERRARIUM</h1>
+  <button onclick="saveTitle('mainHeading')">Save Title</button>
+
+  <div class='tank-container'>
+    <div>
+      <div class='tank'><div class='level-text' id='ro'>-- cm</div></div>
+      <p class='tank-label'>RO Tank</p>
+    </div>
+    <div>
+      <div class='tank'><div class='level-text' id='drain'>-- cm</div></div>
+      <p class='tank-label'>Drain Tank</p>
+    </div>
+    <div>
+      <div class='tank'><div class='level-text' id='chlorine'>-- cm</div></div>
+      <p class='tank-label'>Chlorine Tank</p>
+    </div>
+  </div>
+
+  <div class='status'>Pump Status: <span id='pump'>--</span></div>
+  <h3 id="tankSettingsTitle" contenteditable="true" style="text-align:center; margin-top:10px;">
+  TANK SETTINGS
+  </h3>
+  <button onclick="saveTitle('tankSettingsTitle')" style="display:block; margin:5px auto;">
+  Save Title
+  </button>
+
+
+  <form id='thresholdForm' onsubmit="updateAllThresholds(event)" style="display:flex; flex-direction:column; gap:8px; max-width:250px; margin:auto;">
+  <div style="display:flex; justify-content:space-between; align-items:center;">
+    <label for="highInput" style="width:90px;">High:</label>
+    <input type='number' id='highInput' required style="flex:1;">
+  </div>
+  <div style="display:flex; justify-content:space-between; align-items:center;">
+    <label for="lowInput" style="width:90px;">Low:</label>
+    <input type='number' id='lowInput' required style="flex:1;">
+  </div>
+  <div style="display:flex; justify-content:space-between; align-items:center;">
+    <label for="desiredInput" style="width:90px;">Desired RO:</label>
+    <input type='number' id='desiredInput' required style="flex:1;">
+  </div>
+  <input type='submit' value='Update' style="margin-top:5px;">
+</form>
+
+
+</section>
+
+<!-- ========== TIME OF DAY SECTION ========== -->
+<section id='timeSection'>
+  <h2 id='timeTitle' contenteditable='true'>TIME OF THE DAY</h2>
+  <button onclick="saveTitle('timeTitle')">Save Title</button>
+
+  <div class='info-box'>ON Time: <input type='time' id='onTime'></div>
+  <div class='info-box'>OFF Time: <input type='time' id='offTime'></div>
+  <button onclick="saveTimeSchedule()">Save Schedule</button>
+
+  <div class='status'>Status: <span id="timerStatus">OFF</span></div>
+
+  <div class='info-box'>Current RTC Time: <span id='currentTime'>--:--:--</span></div>
+
+
+  <div class='info-box'>
+    <label>Set RTC Time Manually:</label>
+    <input type='time' id='manualTime' step='1'>
+    <button onclick='saveManualTime()'>Set RTC Time</button>
+  </div>
+</section>
+
+<!-- ========== MIST CONTROL SECTION ========== -->
+<section id='mistrelaySection'>
+  <h3 id='mistRelayTitle' contenteditable='true'>MIST CONTROLLER</h3>
+
+  <button onclick="saveTitle('mistRelayTitle')">Save Title</button>
+
+  <div class="info-box">
+    <b>ON Duration</b><br>
+    <input type="number" id="mistonMin" min="0" max="120" placeholder="MM" style="width:70px;">
+    :
+    <input type="number" id="mistonSec" min="0" max="59" placeholder="SS" style="width:70px;">
+  </div>
+
+  <div class="info-box">
+    <b>OFF Duration</b><br>
+    <input type="number" id="mistoffMin" min="0" max="120" placeholder="MM" style="width:70px;">
+    :
+    <input type="number" id="mistoffSec" min="0" max="59" placeholder="SS" style="width:70px;">
+  </div>
+
+  <button onclick="saveMistDurations()">Save Durations</button>
+
+
+  <div class="status">
+    Status: <span id="mistcycleStatus">OFF</span>
+  </div>
+</section>
+<!-- ========== RAIN CONTROL SECTION ========== -->
+<section id='rainrelaySection'>
+  <h3 id='rainRelayTitle' contenteditable='true'>RAIN CONTROLLER</h3>
+  <button onclick="saveTitle('rainRelayTitle')">Save Title</button>
+
+  <div class="info-box">
+    <b>ON Duration</b><br>
+    <input type="number" id="rainonMin" min="0" max="120" placeholder="MM" style="width:70px;">
+    :
+    <input type="number" id="rainonSec" min="0" max="59" placeholder="SS" style="width:70px;">
+  </div>
+
+  <div class="info-box">
+    <b>OFF Duration</b><br>
+    <input type="number" id="rainoffMin" min="0" max="120" placeholder="MM" style="width:70px;">
+    :
+    <input type="number" id="rainoffSec" min="0" max="59" placeholder="SS" style="width:70px;">
+  </div>
+
+  <button onclick="saveRainDurations()">Save Durations</button>
+
+
+  <div class="status">
+    Status: <span id="raincycleStatus">OFF</span>
+  </div>
+</section>
+<!-- ========== TEMPERATURE SECTION ========== -->
+<section id='temperatureSection'>
+  <h3>Temperature</h3>
+
+  <div class='info-box'>
+    Current Temperature: <span id="tempValue">--</span> &deg;C
+  </div>
+
+  <h3>Temperature Settings</h3>
+
+  <form onsubmit="saveTempSettings(event)" style="max-width:260px; margin:auto; display:flex; flex-direction:column; gap:10px;">
+
+    <label>High Temperature:</label>
+    <input type="number" id="tempHighInput" min="0" max="40" required>
+
+    <label>Low Temperature:</label>
+    <input type="number" id="tempLowInput" min="0" max="40" required>
+
+    <button type="submit">Save Temperature</button>
+  </form>
+</section>
+<script>
+let savingMist = false;
+let savingRain = false;
+
+function saveTitle(elementId) {
+  const el = document.getElementById(elementId);
+  const text = el.innerText;
+
+  let key = "";
+  if (elementId === "mainHeading") key = "main";
+  else if (elementId === "tankSettingsTitle") key = "tank";
+  else if (elementId === "timeTitle") key = "time";
+  else if (elementId === "mistRelayTitle") key = "mist";
+  else if (elementId === "rainRelayTitle") key = "rain";
+
+  fetch(`/set_title?id=${key}&text=${encodeURIComponent(text)}`);
+}
+
+function loadSavedThresholds() {
+  fetch('/status')
+    .then(r => r.json())
+    .then(data => {
+      document.getElementById('highInput').value = data.high;
+      document.getElementById('lowInput').value = data.low;
+      document.getElementById('desiredInput').value = data.desiredRO;
+      // Add temperature
+      document.getElementById('tempHighInput').value = data.tempHigh;
+      document.getElementById('tempLowInput').value = data.tempLow;
+      document.getElementById('mainHeading').innerText        = data.titleMain;
+      document.getElementById('tankSettingsTitle').innerText = data.titleTankSetting;
+      document.getElementById('timeTitle').innerText         = data.titleTime;
+      document.getElementById('mistRelayTitle').innerText    = data.titleMist;
+      document.getElementById('rainRelayTitle').innerText    = data.titleRain;
+
+    });
+}
+function updateAllThresholds(e) {
+  e.preventDefault();
+
+  const high = document.getElementById('highInput').value;
+  const low = document.getElementById('lowInput').value;
+  const desired = document.getElementById('desiredInput').value;
+
+  // Send to ESP server
+  fetch(`/updateAll?high=${high}&low=${low}&desiredRO=${desired}`)
+    .then(() => {
+      // Update input fields locally so values remain
+      document.getElementById('highInput').value = high;
+      document.getElementById('lowInput').value = low;
+      document.getElementById('desiredInput').value = desired;
+    })
+    .catch(err => console.log("Error updating thresholds:", err));
+}
+function saveTimeSchedule(){ const on=document.getElementById('onTime').value; const off=document.getElementById('offTime').value;
+fetch(`/time_set?on=${on}&off=${off}`).then(()=>alert('Time schedule saved!')); }
+function saveManualTime(){ const t=document.getElementById('manualTime').value; if(t){ fetch(`/set_rtc?time=${t}`).then(()=>alert('RTC updated!')); } }
+function saveMistDurations() {
+  savingMist = true;
+
+  const onMin  = document.getElementById("mistonMin").value || 0;
+  const onSec  = document.getElementById("mistonSec").value || 0;
+  const offMin = document.getElementById("mistoffMin").value || 0;
+  const offSec = document.getElementById("mistoffSec").value || 0;
+
+  fetch(`/set_cycle?onMin=${onMin}&onSec=${onSec}&offMin=${offMin}&offSec=${offSec}`)
+    .then(() => setTimeout(() => savingMist = false, 300))
+    .catch(e => console.log("Mist send error", e));
+}
+
+
+
+function saveRainDurations() {
+  savingRain = true;
+
+  const onMin  = document.getElementById("rainonMin").value || 0;
+  const onSec  = document.getElementById("rainonSec").value || 0;
+  const offMin = document.getElementById("rainoffMin").value || 0;
+  const offSec = document.getElementById("rainoffSec").value || 0;
+
+  fetch(`/set_rain_cycle?onMin=${onMin}&onSec=${onSec}&offMin=${offMin}&offSec=${offSec}`)
+    .then(() => setTimeout(() => savingRain = false, 300))
+    .catch(e => console.log("Rain send error", e));
+}
+
+
+
+function saveTempSettings(e) {
+  e.preventDefault();
+
+  const high = parseInt(document.getElementById('tempHighInput').value);
+  const low = parseInt(document.getElementById('tempLowInput').value);
+
+  // ---- VALIDATION ----
+  if (high === low) {
+    alert("High temperature cannot be EQUAL to Low temperature!");
+    return;
+  }
+
+  if (high < low) {
+    alert("High temperature must be GREATER than Low temperature!");
+    return;
+  }
+
+  // If passed validation → Save to ESP32
+  fetch(`/save_temp?high=${high}&low=${low}`)
+    .then(() => {
+      document.getElementById('tempHighInput').value = high;
+      document.getElementById('tempLowInput').value = low;
+      alert('Temperature settings saved!');
+    })
+    .catch(err => console.log("Error saving temperature:", err));
+}
+let editingRainOn = false;
+let editingRainOff = false;
+let editingMistOn = false;
+let editingMistOff = false;
+let editingHigh = false;
+let editingLow = false;
+let editingDesired = false;
+let editingOnTime = false;
+let editingOffTime = false;
+let editingOnDuration = false;
+let editingOffDuration = false;
+window.onload = function() {
+  
+  loadSavedThresholds();
+  const highInput = document.getElementById('highInput');
+  const lowInput = document.getElementById('lowInput');
+  const desiredInput = document.getElementById('desiredInput');
+
+  highInput.addEventListener('focus', () => { editingHigh = true; });
+  highInput.addEventListener('blur', () => { editingHigh = false; });
+
+  lowInput.addEventListener('focus', () => { editingLow = true; });
+  lowInput.addEventListener('blur', () => { editingLow = false; });
+
+  desiredInput.addEventListener('focus', () => { editingDesired = true; });
+  desiredInput.addEventListener('blur', () => { editingDesired = false; });
+  const onInput = document.getElementById('onTime');
+  const offInput = document.getElementById('offTime');
+
+  onInput.addEventListener('focus', () => { editingOnTime = true; });
+  onInput.addEventListener('blur', () => { editingOnTime = false; });
+
+  offInput.addEventListener('focus', () => { editingOffTime = true; });
+  offInput.addEventListener('blur', () => { editingOffTime = false; });
+  const mistOnMin  = document.getElementById('mistonMin');
+  const mistOnSec  = document.getElementById('mistonSec');
+  const mistOffMin = document.getElementById('mistoffMin');
+  const mistOffSec = document.getElementById('mistoffSec');
+
+  [mistOnMin, mistOnSec].forEach(el => {
+    el.addEventListener('focus', () => editingMistOn = true);
+    el.addEventListener('blur',  () => editingMistOn = false);
+  });
+
+  [mistOffMin, mistOffSec].forEach(el => {
+    el.addEventListener('focus', () => editingMistOff = true);
+    el.addEventListener('blur',  () => editingMistOff = false);
+  });
+
+  const rainOnMin  = document.getElementById('rainonMin');
+  const rainOnSec  = document.getElementById('rainonSec');
+  const rainOffMin = document.getElementById('rainoffMin');
+  const rainOffSec = document.getElementById('rainoffSec');
+
+  [rainOnMin, rainOnSec].forEach(el => {
+    el.addEventListener('focus', () => editingRainOn = true);
+    el.addEventListener('blur',  () => editingRainOn = false);
+  });
+
+  [rainOffMin, rainOffSec].forEach(el => {
+    el.addEventListener('focus', () => editingRainOff = true);
+    el.addEventListener('blur',  () => editingRainOff = false);
+  });
+
+
+};
+
+setInterval(() => {
+  fetch('/status')
+    .then(r => r.json())
+    .then(data => {
+      // ===== Update values correctly =====
+      document.getElementById('timerStatus').innerText = data.timerRelay || "OFF";
+      document.getElementById('mistcycleStatus').innerText = data.cycleRelay || "OFF";
+      // ===== Set input fields with current values =====
+      if (!editingHigh) document.getElementById('highInput').value = data.high;
+      if (!editingLow) document.getElementById('lowInput').value = data.low;
+      if (!editingDesired) document.getElementById('desiredInput').value = data.desiredRO;
+
+      if (!editingMistOn && !savingMist) {
+        mistonMin.value = data.onMin;
+        mistonSec.value = data.onSec;
+      }
+
+      if (!editingMistOff && !savingMist) {
+        mistoffMin.value = data.offMin;
+        mistoffSec.value = data.offSec;
+      }
+
+      if (!editingRainOn && !savingRain) {
+        rainonMin.value = data.rainOnMin;
+        rainonSec.value = data.rainOnSec;
+      }
+
+      if (!editingRainOff && !savingRain) {
+        rainoffMin.value = data.rainOffMin;
+        rainoffSec.value = data.rainOffSec;
+      }
+
+      document.getElementById('raincycleStatus').innerText = data.rainCycleRelay || "OFF";
+
+      document.getElementById('currentTime').innerText = data.currentTime;
+
+      // ===== Nano Sensor Values =====
+      document.getElementById('ro').innerText = data.ro + " cm";
+      document.getElementById('drain').innerText = data.drain + " cm";
+      document.getElementById('chlorine').innerText = data.chlorine + " cm";
+      document.getElementById('pump').innerText = data.pump;
+      // ===== Temperature Display =====
+      document.getElementById('tempValue').innerText = data.temperature;
+      // Restore time schedule inputs
+      if (!editingOnTime) document.getElementById('onTime').value = data.savedOnTime || "";
+      if (!editingOffTime) document.getElementById('offTime').value = data.savedOffTime || "";
+
+      
+
+
+    })
+    .catch(err => console.log("Fetch error:", err));
+}, 1000);
+
+</script>
+</body>
+</html>
+)html";
+// ===== ROUTES =====
+void handleRoot() { server.send(200, "text/html", htmlPage); }
+void handleSetCycle() {
+  if (
+    server.hasArg("onMin") &&
+    server.hasArg("onSec") &&
+    server.hasArg("offMin") &&
+    server.hasArg("offSec")
+  ) {
+    onMin  = server.arg("onMin").toInt();
+    onSec  = server.arg("onSec").toInt();
+    offMin = server.arg("offMin").toInt();
+    offSec = server.arg("offSec").toInt();
+
+    unsigned long onMs  = (onMin * 60000UL) + (onSec * 1000UL);
+    unsigned long offMs = (offMin * 60000UL) + (offSec * 1000UL);
+
+    if (offMs > onMs && onMs > 0) {
+      relayOnMs = offMs - onMs;
+      pulseActive = true;
+      relayCycleState = true;
+      digitalWrite(RELAY_PIN_CYCLE, HIGH);
+      lastToggleTime = millis();
+    } else {
+      pulseActive = false;
+      relayCycleState = false;
+      digitalWrite(RELAY_PIN_CYCLE, LOW);
+    }
+
+    safeSendToNano();
+    sendAllSettingsToGUIBinary();
+  }
+
+  server.send(200, "text/plain", "OK");
+}
+
+void handleSetRainCycle() {
+  if (
+    server.hasArg("onMin") &&
+    server.hasArg("onSec") &&
+    server.hasArg("offMin") &&
+    server.hasArg("offSec")
+  ) {
+    rainOnMin  = server.arg("onMin").toInt();
+    rainOnSec  = server.arg("onSec").toInt();
+    rainOffMin = server.arg("offMin").toInt();
+    rainOffSec = server.arg("offSec").toInt();
+
+    unsigned long rainOnMs  = (rainOnMin * 60000UL) + (rainOnSec * 1000UL);
+    unsigned long rainOffMs = (rainOffMin * 60000UL) + (rainOffSec * 1000UL);
+
+    if (rainOffMs > rainOnMs && rainOnMs > 0) {
+      rainRelayOnMs = rainOffMs - rainOnMs;
+      rainPulseActive = true;
+      rainRelayState = true;
+      digitalWrite(RELAY_PIN_RAIN, HIGH);
+      rainLastToggleTime = millis();
+    } else {
+      rainPulseActive = false;
+      rainRelayState = false;
+      digitalWrite(RELAY_PIN_RAIN, LOW);
+    }
+
+    safeSendToNano();
+    sendAllSettingsToGUIBinary();
+  }
+
+  server.send(200, "text/plain", "OK");
+}
+void handleTimeSet() {
+  if (server.hasArg("on") && server.hasArg("off")) {
+    savedOnTime = server.arg("on");
+    savedOffTime = server.arg("off");
+    int h, m;
+    if (sscanf(savedOnTime.c_str(), "%d:%d", &h, &m) == 2) {
+      onTimeMinutes = h * 60 + m;
+    }
+    if (sscanf(savedOffTime.c_str(), "%d:%d", &h, &m) == 2) {
+      offTimeMinutes = h * 60 + m;
+    }
+    sendAllSettingsToGUIBinary();
+    safeSendToNano();
+  }
+  server.send(200, "text/plain", "OK");
+}
+
+void handleSetRTC() {
+  if (server.hasArg("time")) {
+    String t = server.arg("time");
+    int h = 0, m = 0, s = 0;
+    if (sscanf(t.c_str(), "%d:%d:%d", &h, &m, &s) < 2) {
+      if (sscanf(t.c_str(), "%d:%d", &h, &m) != 2) {
+        server.send(400, "text/plain", "Invalid time format");
+        return;
+      }
+    }
+    DateTime now = rtc.now();
+    rtc.adjust(DateTime(now.year(), now.month(), now.day(), h, m, s));
+    Serial.printf("RTC adjusted to %02d:%02d:%02d\n", h, m, s);
+  }
+  server.send(200, "text/plain", "RTC Updated");
+}
+
+void handleUpdateThreshold() {
+  if (server.hasArg("high") && server.hasArg("low")) {
+    highLevel = server.arg("high").toInt();
+    lowLevel = server.arg("low").toInt();
+    safeSendToNano();
+  }
+  server.send(200, "text/plain", "OK");
+}
+
+void handleUpdateDesiredRO() {
+  if (server.hasArg("val")) {
+    desiredRO = server.arg("val").toInt();
+    safeSendToNano();
+  }
+  server.send(200, "text/plain", "OK");
+}
+
+void handleUpdateAll() {
+  if (server.hasArg("high") && server.hasArg("low") && server.hasArg("desiredRO")) {
+    highLevel = server.arg("high").toInt();
+    lowLevel = server.arg("low").toInt();
+    desiredRO = server.arg("desiredRO").toInt();
+    safeSendToNano();  
+    sendStatusToPC();
+    sendAllSettingsToGUIBinary();
+  }
+  server.send(200, "text/plain", "OK");
+}
+
+void handleCycleToggle() {
+  if (server.hasArg("state")) {
+    int val = server.arg("state").toInt(); 
+    relayCycleState = (val == 1);
+    digitalWrite(RELAY_PIN_CYCLE, relayCycleState ? HIGH : LOW);
+    safeSendToNano();
+    sendStatusToPC();
+  }
+  server.send(200, "text/plain", "Cycle state updated");
+}
+
+void handleSaveTemp() {
+  if (server.hasArg("high") && server.hasArg("low")) {
+    int h = server.arg("high").toInt();
+    int l = server.arg("low").toInt();
+
+    // ---- VALIDATION ----
+    if (h <= l) { 
+      server.send(400, "text/plain", "Invalid: High must be greater than Low");
+      return;
+    }
+    tempHigh = h;
+    tempLow = l;
+    sendAllSettingsToGUIBinary();
+    safeSendToNano();
+
+    Serial.printf("Temperature thresholds updated: High=%d°C Low=%d°C → Sent to Desktop GUI\n", h, l);
+  }
+
+  server.send(200, "text/plain", "OK");
+}
+void handleSetTitle() {
+  if (!server.hasArg("id") || !server.hasArg("text")) {
+    server.send(400, "text/plain", "Missing args");
+    return;
+  }
+
+  String id = server.arg("id");
+  String text = server.arg("text");
+
+  if (id == "main") titleMain = text;
+  else if (id == "tank") titleTankSetting = text;
+  else if (id == "time") titleTime = text;
+  else if (id == "mist") titleMist = text;
+  else if (id == "rain") titleRain = text;
+
+  sendTitlesToPC();              // ✅ THIS WAS MISSING
+  server.send(200, "text/plain", "OK");
+}
+
+
+void handleStatus() {
+  server.sendHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+  server.sendHeader("Pragma", "no-cache");
+  server.sendHeader("Expires", "0");
+  server.sendHeader("Access-Control-Allow-Origin", "*");
+  DateTime now = rtc.now();
+  char currentTimeStr[9];
+  sprintf(currentTimeStr, "%02d:%02d:%02d", now.hour(), now.minute(), now.second());
+
+  String json = "{";
+  json += "\"pump\":\"" + pumpStatus + "\",";            
+  json += "\"timerRelay\":\"" + timerStatus + "\",";
+  json += "\"cycleRelay\":\"" + cycleStatus + "\",";
+  json += "\"rainCycleRelay\":\"" + rainStatus + "\",";     
+  json += "\"ro\":" + String(roLevel) + ",";              
+  json += "\"drain\":" + String(drainLevel) + ",";        
+  json += "\"chlorine\":" + String(chlorineLevel) + ",";  
+  json += "\"high\":" + String(highLevel) + ",";          
+  json += "\"low\":" + String(lowLevel) + ",";            
+  json += "\"desiredRO\":" + String(desiredRO) + ",";     
+  json += "\"currentTime\":\"" + String(currentTimeStr) + "\","; 
+  json += "\"temperature\":" + String(temperatureC)+ ",";
+  json += "\"tempHigh\":" + String(tempHigh) + ",";
+  json += "\"tempLow\":" + String(tempLow) + ",";
+  json += "\"savedOnTime\":\"" + savedOnTime + "\",";
+  json += "\"savedOffTime\":\"" + savedOffTime + "\",";
+  json += "\"onMin\":" + String(onMin) + ",";
+  json += "\"onSec\":" + String(onSec) + ",";
+  json += "\"offMin\":" + String(offMin) + ",";
+  json += "\"offSec\":" + String(offSec) + ",";
+  //json += "\"rainCycleRelay\":\"" + String(rainRelayState ? "ON" : "OFF") + "\",";
+  json += "\"rainOnMin\":" + String(rainOnMin) + ",";
+  json += "\"rainOnSec\":" + String(rainOnSec) + ",";
+  json += "\"rainOffMin\":" + String(rainOffMin) + ",";
+  json += "\"rainOffSec\":" + String(rainOffSec) + ",";
+  json += "\"titleMain\":\"" + titleMain + "\",";
+  json += "\"titleTankSetting\":\"" + titleTankSetting + "\",";
+  json += "\"titleTime\":\"" + titleTime + "\",";
+  json += "\"titleMist\":\"" + titleMist + "\",";
+  json += "\"titleRain\":\"" + titleRain + "\"";
+  json += "}";
+
+  server.send(200, "application/json", json);
+}
+
+// ===== SETUP =====
+void setup() {
+  //sendTitlesToPC();
+  Serial.begin(115200);
+  sendTitlesToPC();
+  Wire.begin();
+  if (!rtc.begin()) {
+    Serial.println("RTC NOT found!");
+  }
+  if (!rtc.isrunning()) rtc.adjust(DateTime(F(__DATE__), F(__TIME__)));
+  pinMode(RELAY_PIN_CYCLE, OUTPUT);
+  pinMode(RELAY_PIN_TIME, OUTPUT);
+  digitalWrite(RELAY_PIN_CYCLE, LOW);
+  digitalWrite(RELAY_PIN_TIME, LOW);
+  pinMode(RELAY_PIN_RAIN, OUTPUT);
+  digitalWrite(RELAY_PIN_RAIN, LOW);
+
+  WiFi.softAP(ssid, password);
+
+  relayTimeState = false;
+  relayCycleState = false;                                         
+
+  // register handlers
+  server.on("/", handleRoot);
+  //server.on("/set", handleSet);
+  server.on("/time_set", handleTimeSet);
+  server.on("/status", handleStatus);
+  server.on("/set_rtc", handleSetRTC);
+  server.on("/updateThreshold", handleUpdateThreshold);
+  server.on("/updateDesiredRO", handleUpdateDesiredRO);
+  server.on("/cycle_toggle", handleCycleToggle);
+  server.on("/updateAll", handleUpdateAll);
+  server.on("/save_temp", handleSaveTemp);
+  server.on("/set_cycle", handleSetCycle);
+  server.on("/set_rain_cycle", handleSetRainCycle);
+  server.on("/set_title", handleSetTitle);
+
+  server.begin();
+  Serial2.begin(9600, SERIAL_8N1, 16, 17);
+  delay(2000);
+  safeSendToNano();
+  sendAllSettingsToGUIBinary();
+}
+// ===== LOOP =====
+void loop() {
+  static unsigned long lastFullSync = 0;
+  if (millis() - lastFullSync >= 1500) {
+    sendAllSettingsToGUIBinary();
+    sendStatusToPC();
+    lastFullSync = millis();
+  }
+
+  readFromNanoBinary();
+  readFromGUISerial();
+  server.handleClient();
+
+  if (millis() - lastTimeSend >= 1000) {
+    sendTimeToPC();
+    lastTimeSend = millis();
+  }
+
+  if (newNanoData) {
+    newNanoData = false;
+    cycleActive = (cycleStatus == "ON");
+    sendStatusToPC();
+  }
+
+  /*if (Serial.available() && Serial.read() == '?') {
+    sendAllSettingsToGUIBinary();
+  }*/
+
+  // ===== RTC-based Time Relay =====
+  DateTime current = rtc.now();
+  int nowMin = current.hour() * 60 + current.minute();
+  bool withinTime = false;
+  if (savedOnTime != "" && savedOffTime != "") {
+    int onH, onM, offH, offM;
+    sscanf(savedOnTime.c_str(), "%d:%d", &onH, &onM);
+    sscanf(savedOffTime.c_str(), "%d:%d", &offH, &offM);
+    int start = onH * 60 + onM;
+    int end = offH * 60 + offM;
+    if (start <= end) withinTime = (nowMin >= start && nowMin < end);
+    else withinTime = (nowMin >= start || nowMin < end);
+  }
+
+  // ===== ONE-SHOT RELAY LOGIC =====
+  if (pulseActive && relayCycleState) {
+      if (millis() - lastToggleTime >= relayOnMs) {
+        relayCycleState = false;
+        digitalWrite(RELAY_PIN_CYCLE, LOW);
+        pulseActive = false;
+        safeSendToNano();
+        sendStatusToPC();
+      }
+  }
+
+  if (rainPulseActive && rainRelayState) {
+      if (millis() - rainLastToggleTime >= rainRelayOnMs) {
+        rainRelayState = false;
+        digitalWrite(RELAY_PIN_RAIN, LOW);
+        rainPulseActive = false;
+        safeSendToNano();
+        sendStatusToPC();
+      }
+  }
+
+  if (withinTime != relayTimeState) {
+    relayTimeState = withinTime;
+    digitalWrite(RELAY_PIN_TIME, relayTimeState ? HIGH : LOW);
+    safeSendToNano();
+    sendStatusToPC();
+    delay(50);
+  }
+}

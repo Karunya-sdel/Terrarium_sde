@@ -264,6 +264,18 @@ void readFromGUISerial() {
 
         // Remaining 20 bytes are settings
         uint8_t *s = &buffer[1];
+        // Reject invalid temperature settings before updating anything
+       if (buffer[0] == 4 && s[13] <= s[14]) {
+       
+           Serial.println("INVALID TEMPERATURE SETTINGS");
+       
+           sendAllSettingsToGUIBinary();
+       
+           receiving = false;
+           index = 0;
+       
+           continue;
+       }
 
         // Update received settings
         highLevel = s[0];
